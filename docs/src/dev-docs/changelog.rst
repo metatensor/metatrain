@@ -122,6 +122,8 @@ Added
   ``LLPRUncertaintyModel.remove_covariances()`` (#1308).
 - ``tox -e lint`` checks that all dependencies, including extras, have licenses
   compatible with BSD-3-Clause (#1362).
+- PET's learning rate can stay at its base value for a ``hold_fraction`` of the steps
+  after the warmup (#1368).
 
 Changed
 #######
