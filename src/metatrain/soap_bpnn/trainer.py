@@ -432,9 +432,12 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
 
         # Create a loss function:
         loss_hypers = cast(Dict[str, LossSpecification], self.hypers["loss"])  # mypy
+        unwrapped = model.module if is_distributed else model
         loss_fn = LossAggregator(
             targets=train_targets,
             config=loss_hypers,
+            scaler=unwrapped.scaler,
+            length_unit=unwrapped.dataset_info.length_unit,
         )
         logging.info("Using the following loss functions:")
         for name, info in loss_fn.metadata.items():
@@ -529,7 +532,7 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
                     use_per_property_scales=True,
                 )
 
-                train_loss_batch = loss_fn(predictions, targets, extra_data)
+                train_loss_batch = loss_fn(predictions, targets, extra_data, systems)
 
                 if is_distributed:
                     # make sure all parameters contribute to the gradient calculation
@@ -646,7 +649,7 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
                         use_per_property_scales=True,
                     )
 
-                    val_loss_batch = loss_fn(predictions, targets, extra_data)
+                    val_loss_batch = loss_fn(predictions, targets, extra_data, systems)
 
                     if is_distributed:
                         # sum the loss over all processes
