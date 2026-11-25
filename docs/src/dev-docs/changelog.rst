@@ -95,8 +95,9 @@ Added
 #####
 
 - ``NLH`` short-range repulsion (``repulsion: nlh``), based on the Nordlund, Lehtola
-  and Hobler pair potentials, fine-tuned to the r2SCAN MAD 2.0 dataset to cover missing
-  elements. 
+  and Hobler pair potentials, extrapolated up to nobelium. It is switched off about
+  0.4 Å below the shortest distance of each pair of elements in the PET-MAD 2.0
+  training data, so that it leaves all of the training data unchanged.
 - PET can now randomly vary the number of neighbors of the adaptive cutoff during training. (#1356)
 - Extenders as a new concept in metatrain. They can be used to augment the capabilities
   of architectures (#1209).
