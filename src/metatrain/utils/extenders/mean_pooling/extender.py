@@ -16,7 +16,7 @@ from .documentation import Hypers
 
 
 class MeanPooling(ExtenderInterface[Hypers]):
-    """Average an architecture's atomic predictions within each system.
+    """Average atomic scalar values within each system.
 
     :param hypers: Extender options specifying the input and output names.
     :param dataset_info: The target metadata for the training data.
@@ -86,17 +86,13 @@ class MeanPooling(ExtenderInterface[Hypers]):
         )
         layout = TensorMap(target.layout.keys, [atomic_block])
         required_input = TargetInfo(layout, quantity=target.quantity, unit=target.unit)
-        if input_name in dataset_info.targets:
-            atomic_input = dataset_info.targets[input_name]
-            if not MeanPooling._valid_scalar_input(atomic_input, required_input):
-                raise ValueError(f"Incompatible layout for atomic input {input_name}")
-        elif input_name in dataset_info.extra_data:
-            raise ValueError(
-                f"{input_name} is reserved for predicted atomic values, "
-                "but is present only in extra_data"
-            )
-        else:
+        atomic_input = dataset_info.targets.get(input_name)
+        if atomic_input is None:
+            atomic_input = dataset_info.extra_data.get(input_name)
+        if atomic_input is None:
             atomic_input = required_input
+        elif not MeanPooling._valid_scalar_input(atomic_input, required_input):
+            raise ValueError(f"Incompatible layout for atomic input {input_name}")
         return target, atomic_input
 
     @staticmethod
@@ -158,6 +154,8 @@ class MeanPooling(ExtenderInterface[Hypers]):
                 raise ValueError(
                     f"mean_pooling input '{input_name}' must have one scalar property"
                 )
+            if selected_atoms is not None:
+                atomic_input = mts.slice(atomic_input, "samples", selected_atoms)
             pooled = mts.mean_over_samples(atomic_input, "atom")
             block = pooled.block()
             properties = self.output_properties[output_name].to(block.values.device)

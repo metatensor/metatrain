@@ -8,7 +8,7 @@ same. If each copy of an atom receives the same local prediction, doubling the
 cell doubles both the sum of the predictions and the atom count, leaving their
 mean unchanged.
 
-The extender requests one scalar :math:`a_i` per atom from the architecture.
+The extender takes one scalar :math:`a_i` per atom.
 For a system with :math:`N` contributing atoms, the prediction is
 
 .. math::
@@ -59,6 +59,12 @@ explicitly, list them in the same order as the corresponding outputs:
     mean_pooling:
       inputs: [mtt::atomic_a, mtt::atomic_b]
       outputs: [mtt::target_a, mtt::target_b]
+
+The extender accepts compatible atomic inputs declared in ``extra_data``.
+Setup skips creating a prediction head for such inputs. The caller must
+supply their values in the extender's ``inputs`` dictionary at evaluation time.
+Declaring ``extra_data`` in the training YAML alone leaves the values in the
+dataset batch. The standard model wrapper does not forward them to extenders.
 
 Use distinct input names when extenders need different sample kinds or units.
 Sharing an input across those extenders is unsupported and can change what

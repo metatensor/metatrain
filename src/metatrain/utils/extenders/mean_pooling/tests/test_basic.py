@@ -113,12 +113,47 @@ class TestInputs(InputTests, MeanPoolingTests):
         with pytest.raises(ValueError, match="Incompatible layout"):
             self.extender_cls(hypers, DatasetInfo("angstrom", [1], targets))
 
-    def test_output_and_extradata_input(self, hypers):
-        targets = {TARGET: intensive_target_info("system")}
-        dataset = DatasetInfo(
-            "angstrom", [1], targets, {INPUT: intensive_target_info("atom")}
+    @pytest.mark.parametrize("select_atoms", [False, True])
+    def test_output_and_extradata_input(self, dataset_info, select_atoms):
+        name = "mtt::supplied_atomic_value"
+        atomic = intensive_target_info("atom", name=name)
+        dataset_info.extra_data[name] = atomic
+        options = {self.extender: {"inputs": name, "outputs": TARGET}}
+        (pool,), model_outputs = setup_extenders(dataset_info, options)
+        assert model_outputs == {}
+        assert pool.requested_extender_inputs()[name] is atomic
+
+        block = TensorBlock(
+            torch.tensor([[2.0], [9.0], [4.0]]),
+            Labels(["system", "atom"], torch.tensor([[0, 0], [1, 0], [0, 1]])),
+            [],
+            atomic.layout.block().properties,
         )
-        with pytest.raises(ValueError, match="present only in extra_data"):
+        selection = None
+        expected = torch.tensor([[3.0], [9.0]])
+        if select_atoms:
+            selection = Labels(["system", "atom"], torch.tensor([[0, 1], [1, 0]]))
+            expected = torch.tensor([[4.0], [9.0]])
+        result = torch.jit.script(pool)(
+            [],
+            {TARGET: ModelOutput(sample_kind="system")},
+            {name: TensorMap(atomic.layout.keys, [block])},
+            selection,
+        )[TARGET].block()
+        assert result.samples == Labels.range("system", 2)
+        assert (
+            result.properties == dataset_info.targets[TARGET].layout.block().properties
+        )
+        torch.testing.assert_close(result.values, expected)
+
+    def test_incompatible_extradata_input(self, hypers):
+        dataset = DatasetInfo(
+            "angstrom",
+            [1],
+            {TARGET: intensive_target_info("system")},
+            {INPUT: intensive_target_info("atom", num_subtargets=2)},
+        )
+        with pytest.raises(ValueError, match=f"Incompatible layout.*{INPUT}"):
             setup_extenders(dataset, {self.extender: hypers})
 
     def test_target_layout(self, hypers):
