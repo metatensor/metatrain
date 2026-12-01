@@ -14,11 +14,16 @@ from metatrain.pet import PET, Trainer
 from metatrain.pet.modules.adaptive_cutoff import (
     sample_num_neighbors_adaptive,
 )
+from metatrain.utils.architectures import (
+    check_architecture_options,
+    get_default_hypers,
+)
 from metatrain.utils.data import DatasetInfo
 from metatrain.utils.data.target_info import get_energy_target_info
 from metatrain.utils.hypers import init_with_defaults
 from metatrain.utils.loss import LossSpecification
 from metatrain.utils.neighbor_lists import get_system_with_neighbor_lists
+from metatrain.utils.pydantic import MetatrainValidationError
 
 from . import DEFAULT_HYPERS, MODEL_HYPERS
 from .test_basic import PETTests
@@ -80,12 +85,27 @@ def recorded_targets(monkeypatch):
 @pytest.mark.parametrize("value", [[4, 12], (4, 12), [7, 7], None])
 def test_valid_range(value):
     model = PET(_hypers(4, value), DATASET_INFO)
-    assert model.hypers["variable_num_neighbors_adaptive"] == (
-        None if value is None else tuple(value)
-    )
-    assert model.backend.variable_num_neighbors == (
-        None if value is None else tuple(value)
-    )
+    expected = None if value is None else list(value)
+    assert model.hypers["variable_num_neighbors_adaptive"] == expected
+    assert model.backend.variable_num_neighbors == expected
+
+
+@pytest.mark.parametrize("value", [[4, 12], [7, 7], None])
+def test_schema_valid(value):
+    options = get_default_hypers("pet")
+    options["model"]["num_neighbors_adaptive"] = 4
+    options["model"]["variable_num_neighbors_adaptive"] = value
+    validated = check_architecture_options(name="pet", options=options)
+    assert validated["model"]["variable_num_neighbors_adaptive"] == value
+
+
+@pytest.mark.parametrize("value", [[4], [4, 8, 12], [4.5, 8], 4])
+def test_schema_invalid(value):
+    options = get_default_hypers("pet")
+    options["model"]["num_neighbors_adaptive"] = 4
+    options["model"]["variable_num_neighbors_adaptive"] = value
+    with pytest.raises(MetatrainValidationError, match="variable_num_neighbors"):
+        check_architecture_options(name="pet", options=options)
 
 
 @pytest.mark.parametrize(
@@ -179,7 +199,7 @@ def test_per_atom_targets_match_single_structures(recorded_targets):
 
     model.backend.sample_num_neighbors = False
     for i, (system, target) in enumerate(zip(systems, targets, strict=True)):
-        model._set_num_neighbors_adaptive(int(target))
+        model.set_num_neighbors_adaptive(int(target))
         single = model([system], outputs)["mtt::aux::cutoff_stats"].block()
         mask = batch.samples.column("system") == i
         torch.testing.assert_close(batch.values[mask], single.values)
@@ -190,31 +210,38 @@ def test_set_num_neighbors_adaptive(recorded_targets):
     system = _system(model)
     outputs = {"energy": ModelOutput(sample_kind="system")}
 
-    model._set_num_neighbors_adaptive(10)
+    model.set_num_neighbors_adaptive(10)
     assert model.hypers["num_neighbors_adaptive"] == 10
     assert model.hypers["variable_num_neighbors_adaptive"] is None
     model([system], outputs)
     assert set(recorded_targets[0].tolist()) == {10.0}
 
     # the values are kept in the checkpoint
-    model._set_num_neighbors_adaptive(6, [6, 8])
+    model.set_num_neighbors_adaptive(6, [6, 8])
     loaded = PET.load_checkpoint(model.get_checkpoint(), context="export")
     assert loaded.hypers["num_neighbors_adaptive"] == 6
-    assert loaded.hypers["variable_num_neighbors_adaptive"] == (6, 8)
+    assert loaded.hypers["variable_num_neighbors_adaptive"] == [6, 8]
     assert loaded.backend.num_neighbors_adaptive == 6.0
-    assert loaded.backend.variable_num_neighbors == (6, 8)
+    assert loaded.backend.variable_num_neighbors == [6, 8]
 
     # the adaptive cutoff can't be switched on or off
     with pytest.raises(ValueError, match="switched on or off"):
-        model._set_num_neighbors_adaptive(None)
+        model.set_num_neighbors_adaptive(None)
     no_adaptive = PET(_hypers(None), DATASET_INFO)
     with pytest.raises(ValueError, match="switched on or off"):
-        no_adaptive._set_num_neighbors_adaptive(8)
+        no_adaptive.set_num_neighbors_adaptive(8)
 
 
 def test_restart_can_not_change_num_neighbors_adaptive():
     model = PET(_hypers(4, [4, 12]), DATASET_INFO)
-    model.restart(DATASET_INFO, _hypers(4, (4, 12)))
+    model.restart(DATASET_INFO, _hypers(4, [4, 12]))
+    # the same range, as read from the YAML options by ``mtt train``
+    model.restart(
+        DATASET_INFO,
+        OmegaConf.create(
+            {"num_neighbors_adaptive": 4, "variable_num_neighbors_adaptive": [4, 12]}
+        ),
+    )
     with pytest.raises(ValueError, match="mismatch"):
         model.restart(DATASET_INFO, _hypers(6, [4, 12]))
     with pytest.raises(ValueError, match="mismatch"):

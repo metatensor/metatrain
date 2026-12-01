@@ -61,10 +61,10 @@ class PETBackend(torch.nn.Module):
         self.cutoff_function = hypers["cutoff_function"]
         self.cutoff_width = float(hypers["cutoff_width"])
         # Targets of the adaptive cutoff (disabled until set): ``PET`` checks and sets
-        # them with ``_set_num_neighbors_adaptive`` right after creating the backend.
+        # them with ``set_num_neighbors_adaptive`` right after creating the backend.
         self.num_neighbors_adaptive: Optional[float] = None
-        # ``(low, high)`` range of ``variable_num_neighbors_adaptive``, if set
-        self.variable_num_neighbors: Optional[Tuple[int, int]] = None
+        # ``[low, high]`` range of ``variable_num_neighbors_adaptive``, if set
+        self.variable_num_neighbors: Optional[List[int]] = None
         # Whether to sample the target number of neighbors of each structure from the
         # ``variable_num_neighbors_adaptive`` range. The trainer enables it for the
         # training batches only; otherwise ``num_neighbors_adaptive`` is used.
@@ -272,16 +272,16 @@ class PETBackend(torch.nn.Module):
     def _set_num_neighbors_adaptive(
         self,
         num_neighbors_adaptive: Optional[int],
-        variable_num_neighbors_adaptive: Optional[Tuple[int, int]] = None,
+        variable_num_neighbors_adaptive: Optional[List[int]] = None,
     ) -> None:
         """Set the target numbers of neighbors of the adaptive cutoff.
 
-        The values are checked by :meth:`PET._set_num_neighbors_adaptive`.
+        The values are checked by :meth:`PET.set_num_neighbors_adaptive`.
 
         :param num_neighbors_adaptive: ``None`` to disable the adaptive cutoff, or the
             target number of neighbors used outside of training (and during training
             when no range is set).
-        :param variable_num_neighbors_adaptive: ``None``, or a ``(low, high)`` range
+        :param variable_num_neighbors_adaptive: ``None``, or a ``[low, high]`` range
             from which the target is sampled with :func:`sample_num_neighbors_adaptive`
             when ``sample_num_neighbors`` is set.
         """
@@ -291,10 +291,10 @@ class PETBackend(torch.nn.Module):
         if variable_num_neighbors_adaptive is None:
             self.variable_num_neighbors = None
         else:
-            self.variable_num_neighbors = (
+            self.variable_num_neighbors = [
                 int(variable_num_neighbors_adaptive[0]),
                 int(variable_num_neighbors_adaptive[1]),
-            )
+            ]
 
     def _make_heads(
         self, d_in: int, d_out: int, heads_per_readout_layer: int

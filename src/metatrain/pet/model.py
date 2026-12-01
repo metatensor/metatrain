@@ -105,7 +105,7 @@ class PET(ModelInterface[ModelHypers]):
         # first entry of the ``state_dict`` (relied upon by ``load_checkpoint``).
         self.backend = PETBackend(self.hypers, self.atomic_types)
         # check the targets of the adaptive cutoff, and set them in the backend
-        self._set_num_neighbors_adaptive(
+        self.set_num_neighbors_adaptive(
             self.hypers["num_neighbors_adaptive"],
             self.hypers["variable_num_neighbors_adaptive"],
         )
@@ -174,10 +174,10 @@ class PET(ModelInterface[ModelHypers]):
     def supported_outputs(self) -> Dict[str, TargetInfo]:
         return self.outputs
 
-    def _set_num_neighbors_adaptive(
+    def set_num_neighbors_adaptive(
         self,
         num_neighbors_adaptive: Optional[int],
-        variable_num_neighbors_adaptive: Optional[Tuple[int, int]] = None,
+        variable_num_neighbors_adaptive: Optional[List[int]] = None,
     ) -> None:
         """Check and set the target numbers of neighbors of the adaptive cutoff.
 
@@ -191,7 +191,7 @@ class PET(ModelInterface[ModelHypers]):
             training (validation, evaluation, exported models), and during training
             when ``variable_num_neighbors_adaptive`` is ``None``. ``None`` if the model
             does not use the adaptive cutoff.
-        :param variable_num_neighbors_adaptive: The ``(low, high)`` range from which
+        :param variable_num_neighbors_adaptive: The ``[low, high]`` range from which
             the target is sampled during training, or ``None``.
         """
         check_num_neighbors_adaptive(
@@ -203,7 +203,8 @@ class PET(ModelInterface[ModelHypers]):
             num_neighbors_adaptive, variable_num_neighbors_adaptive
         )
         self.hypers["num_neighbors_adaptive"] = num_neighbors_adaptive
-        # stored as the ``(low, high)`` tuple of the backend, even if given as a list
+        # stored as the ``[low, high]`` list of ints of the backend, even if given
+        # as a tuple
         self.hypers["variable_num_neighbors_adaptive"] = (
             self.backend.variable_num_neighbors
         )
