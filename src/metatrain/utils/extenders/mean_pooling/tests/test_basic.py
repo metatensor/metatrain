@@ -13,18 +13,18 @@ from metatrain.utils.extenders.testing.output import OutputTests
 from metatrain.utils.extenders.testing.torchscript import TorchscriptTests
 
 
-TARGET = "mtt::bulk_modulus"
-INPUT = "mtt::extender_aux::mean_pooling::bulk_modulus"
+TARGET = "mtt::intensive_target"
+INPUT = "mtt::extender_aux::mean_pooling::intensive_target"
 
 
-def bulk_modulus_info(
-    sample_kind, num_subtargets=1, description="", unit="GPa", name=TARGET
+def intensive_target_info(
+    sample_kind, num_subtargets=1, description="", unit="", name=TARGET, quantity=""
 ):
     return get_generic_target_info(
         name,
         {
             "type": "scalar",
-            "quantity": "pressure",
+            "quantity": quantity,
             "unit": unit,
             "sample_kind": sample_kind,
             "num_subtargets": num_subtargets,
@@ -42,16 +42,16 @@ class MeanPoolingTests(ExtenderTests):
 
     @pytest.fixture
     def dataset_info(self):
-        return DatasetInfo("angstrom", [1], {TARGET: bulk_modulus_info("system")})
+        return DatasetInfo("angstrom", [1], {TARGET: intensive_target_info("system")})
 
     @pytest.fixture
     def targets(self):
-        return {"bulk_modulus": TARGET}
+        return {"intensive_target": TARGET}
 
     def build_hypers(self, input, output):
         # The single configurable name is the system output.
         assert input is None
-        name = output["bulk_modulus"]
+        name = output["intensive_target"]
         return {"outputs": name}, [INPUT], [name]
 
 
@@ -79,9 +79,10 @@ class TestTorchscript(TorchscriptTests, MeanPoolingTests):
 
 class TestInputs(InputTests, MeanPoolingTests):
     def test_shared_input_with_equivalent_units(self, dataset_info):
-        other = "mtt::other_modulus"
-        dataset_info.targets[other] = bulk_modulus_info(
-            "system", unit="gigapascal", name=other
+        other = "mtt::other_intensive_target"
+        dataset_info.targets[TARGET] = intensive_target_info("system", unit="A")
+        dataset_info.targets[other] = intensive_target_info(
+            "system", unit="angstrom", name=other
         )
         pool = self.extender_cls(
             {"inputs": [INPUT, INPUT], "outputs": [TARGET, other]}, dataset_info
@@ -90,29 +91,32 @@ class TestInputs(InputTests, MeanPoolingTests):
         assert set(pool.supported_outputs()) == {TARGET, other}
 
     def test_requested_atomic_scalar(self, hypers, dataset_info):
+        target = intensive_target_info("system", unit="angstrom", quantity="length")
+        dataset_info.targets[TARGET] = target
         pool = self.extender_cls(hypers, dataset_info)
         assert pool.requested_extender_inputs({}) == {}
         atomic = pool.requested_extender_inputs({TARGET: ModelOutput()})[INPUT]
-        target = dataset_info.targets[TARGET]
         assert atomic.sample_kind == "atom"
         assert atomic.quantity == target.quantity
         assert atomic.unit == target.unit
         assert atomic.layout.block().properties == target.layout.block().properties
 
     def test_output_and_specific_input(self, hypers):
-        atomic = bulk_modulus_info("atom", description="Learned atomic contribution")
-        targets = {TARGET: bulk_modulus_info("system"), INPUT: atomic}
+        atomic = intensive_target_info(
+            "atom", description="Learned atomic contribution"
+        )
+        targets = {TARGET: intensive_target_info("system"), INPUT: atomic}
         pool = self.extender_cls(hypers, DatasetInfo("angstrom", [1], targets))
         assert pool.requested_extender_inputs()[INPUT] is atomic
 
-        targets[INPUT] = bulk_modulus_info("atom", num_subtargets=2)
+        targets[INPUT] = intensive_target_info("atom", num_subtargets=2)
         with pytest.raises(ValueError, match="Incompatible layout"):
             self.extender_cls(hypers, DatasetInfo("angstrom", [1], targets))
 
     def test_output_and_extradata_input(self, hypers):
-        targets = {TARGET: bulk_modulus_info("system")}
+        targets = {TARGET: intensive_target_info("system")}
         dataset = DatasetInfo(
-            "angstrom", [1], targets, {INPUT: bulk_modulus_info("atom")}
+            "angstrom", [1], targets, {INPUT: intensive_target_info("atom")}
         )
         with pytest.raises(ValueError, match="present only in extra_data"):
             setup_extenders(dataset, {self.extender: hypers})
@@ -121,8 +125,8 @@ class TestInputs(InputTests, MeanPoolingTests):
         with pytest.raises(UnavailableOutputError, match="Missing"):
             self.extender_cls(hypers, DatasetInfo("angstrom", [1], {}))
         for info in (
-            bulk_modulus_info("atom"),
-            bulk_modulus_info("system", num_subtargets=2),
+            intensive_target_info("atom"),
+            intensive_target_info("system", num_subtargets=2),
         ):
             with pytest.raises(ValueError, match="single scalar"):
                 self.extender_cls(hypers, DatasetInfo("angstrom", [1], {TARGET: info}))
@@ -140,7 +144,7 @@ class TestOutputs(OutputTests, MeanPoolingTests):
         self, hypers, dataset_info, sample_kind, num_subtargets, message
     ):
         pool = torch.jit.script(self.extender_cls(hypers, dataset_info))
-        layout = bulk_modulus_info(sample_kind, num_subtargets).layout
+        layout = intensive_target_info(sample_kind, num_subtargets).layout
         with pytest.raises(torch.jit.Error, match=message):
             pool([], {TARGET: ModelOutput(sample_kind="system")}, {INPUT: layout})
 
@@ -184,19 +188,22 @@ class TestOutputs(OutputTests, MeanPoolingTests):
 
     @pytest.mark.parametrize("explicit_inputs", [False, True])
     def test_multiple_outputs(self, dataset_info, explicit_inputs):
-        other_target = "mtt::other_modulus"
-        dataset_info.targets[other_target] = bulk_modulus_info(
+        other_target = "mtt::other_intensive_target"
+        dataset_info.targets[other_target] = intensive_target_info(
             "system", name=other_target
         )
         output_names = [TARGET, other_target]
         if explicit_inputs:
-            input_names = ["mtt::atomic_modulus", "mtt::other_atomic_modulus"]
+            input_names = ["mtt::atomic_value", "mtt::other_atomic_value"]
             dataset_info.targets.update(
-                {name: bulk_modulus_info("atom", name=name) for name in input_names}
+                {name: intensive_target_info("atom", name=name) for name in input_names}
             )
             hypers = {"inputs": input_names, "outputs": output_names}
         else:
-            input_names = [INPUT, "mtt::extender_aux::mean_pooling::other_modulus"]
+            input_names = [
+                INPUT,
+                "mtt::extender_aux::mean_pooling::other_intensive_target",
+            ]
             hypers = get_extender_hypers_sanitizer(self.extender)(output_names)
 
         (pool,), model_outputs = setup_extenders(dataset_info, {self.extender: hypers})
