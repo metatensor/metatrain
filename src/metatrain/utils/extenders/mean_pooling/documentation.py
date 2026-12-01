@@ -15,6 +15,14 @@ For a system with :math:`N` contributing atoms, the prediction is
 
     \hat{y} = \frac{1}{N} \sum_{i=1}^{N} a_i .
 
+.. warning::
+
+A property can be intensive even when averaging atomic contributions is
+a poor choice of readout. For example, the
+:ref:`intensive_gap <extender-intensive_gap>` extender models a band gap
+as the difference between the minimum of one set of atomic contributions
+and the maximum of another.
+
 If atoms are selected, the mean is taken over the selected atoms in each
 system. The system-level training label supervises the atomic predictions
 through the mean. Autograd can differentiate this reduction. Requests for
@@ -23,23 +31,20 @@ explicit gradient blocks are unsupported.
 Training
 --------
 
-For an architecture that supports extenders and predicts per-atom scalars,
-the example below configures a model trained on crystal bulk moduli. The
-per-atom scalars are fitted to reproduce the crystal-level labels. Whether this
-readout captures the elastic response of a particular material is a modeling
-question. Include
-``atomic_baseline`` and ``per_structure_targets`` when the trainer supports them.
+The example below uses ``mtt::intensive_target`` as a placeholder for a scalar
+system-level target defined in your training data. Include ``atomic_baseline``
+and ``per_structure_targets`` when the trainer supports them.
 
 .. code-block:: yaml
 
     architecture:
       training:
         extenders:
-          mean_pooling: mtt::bulk_modulus
+          mean_pooling: mtt::intensive_target
         atomic_baseline:
-          mtt::bulk_modulus: 0.0
+          mtt::intensive_target: 0.0
         per_structure_targets:
-          - mtt::bulk_modulus
+          - mtt::intensive_target
 
 The zero atomic baseline keeps the composition model from adding a size-dependent
 contribution. Listing the target in ``per_structure_targets`` keeps the trainer
