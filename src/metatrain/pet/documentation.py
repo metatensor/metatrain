@@ -142,7 +142,7 @@ important** (in decreasing order of importance):
 
 from typing import List, Literal, Optional, Union
 
-from pydantic import Field
+from annotated_types import Len
 from typing_extensions import Annotated, NotRequired, TypedDict
 
 from metatrain.composition.documentation import FixedCompositionWeights
@@ -188,9 +188,7 @@ class ModelHypers(TypedDict):
     models, and also during training unless ``variable_num_neighbors_adaptive`` is
     set.
     """
-    variable_num_neighbors_adaptive: Optional[
-        Annotated[List[int], Field(min_length=2, max_length=2)]
-    ] = None
+    variable_num_neighbors_adaptive: Optional[Annotated[List[int], Len(2, 2)]] = None
     """Range ``[low, high]`` of target numbers of neighbors sampled during training.
 
     If set, at each training step the target number of neighbors of the adaptive
