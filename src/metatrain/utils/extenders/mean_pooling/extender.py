@@ -8,14 +8,17 @@ from metatrain.utils.data import DatasetInfo, TargetInfo
 from metatrain.utils.units import units_are_equivalent
 
 from ..abc import ExtenderInterface
-from ..helpers import UnavailableOutputError
+from ..helpers import (
+    UnavailableOutputError,
+    resolve_input_names,
+)
 from .documentation import Hypers
 
 
 class MeanPooling(ExtenderInterface[Hypers]):
     """Average an architecture's atomic predictions within each system.
 
-    :param hypers: Extender options specifying the output name.
+    :param hypers: Extender options specifying the input and output names.
     :param dataset_info: The target metadata for the training data.
     """
 
@@ -23,12 +26,49 @@ class MeanPooling(ExtenderInterface[Hypers]):
 
     def __init__(self, hypers: Hypers, dataset_info: DatasetInfo):
         super().__init__(hypers, dataset_info)
-        self.output_name = hypers["outputs"]
-        if self.output_name not in dataset_info.targets:
-            raise UnavailableOutputError(
-                f"Missing mean_pooling target {self.output_name}"
+
+        output_names = hypers["outputs"]
+        if isinstance(output_names, str):
+            output_names = [output_names]
+        if not output_names or len(set(output_names)) != len(output_names):
+            raise ValueError("mean_pooling requires one or more distinct outputs")
+
+        input_names = resolve_input_names(
+            hypers.get("inputs"),
+            output_names,
+            lambda output: (
+                f"mtt::extender_aux::mean_pooling::{output.removeprefix('mtt::')}"
+            ),
+            "mean_pooling",
+        )
+
+        self.input_by_output: dict[str, str] = {}
+        self.input_infos: dict[str, TargetInfo] = {}
+        self.output_infos: dict[str, TargetInfo] = {}
+        self.output_properties: dict[str, Labels] = {}
+        for input_name, output_name in zip(input_names, output_names, strict=True):
+            target, atomic_input = self._get_pair_metadata(
+                dataset_info, input_name, output_name
             )
-        target = dataset_info.targets[self.output_name]
+            existing_input = self.input_infos.get(input_name)
+            if existing_input is not None and not self._valid_scalar_input(
+                existing_input, atomic_input
+            ):
+                raise ValueError(
+                    f"Conflicting requirements for mean_pooling input '{input_name}'"
+                )
+            self.input_by_output[output_name] = input_name
+            self.input_infos.setdefault(input_name, atomic_input)
+            self.output_infos[output_name] = target
+            self.output_properties[output_name] = target.layout.block().properties
+
+    @staticmethod
+    def _get_pair_metadata(
+        dataset_info: DatasetInfo, input_name: str, output_name: str
+    ) -> tuple[TargetInfo, TargetInfo]:
+        if output_name not in dataset_info.targets:
+            raise UnavailableOutputError(f"Missing mean_pooling target {output_name}")
+        target = dataset_info.targets[output_name]
         if (
             not target.is_scalar
             or target.sample_kind != "system"
@@ -38,9 +78,6 @@ class MeanPooling(ExtenderInterface[Hypers]):
                 "mean_pooling requires a single scalar property per system"
             )
         block = target.layout.block()
-        self.input_name = (
-            f"mtt::extender_aux::mean_pooling::{self.output_name.removeprefix('mtt::')}"
-        )
         atomic_block = TensorBlock(
             values=block.values,
             samples=Labels(["system", "atom"], block.samples.values.reshape(0, 2)),
@@ -48,39 +85,49 @@ class MeanPooling(ExtenderInterface[Hypers]):
             properties=block.properties,
         )
         layout = TensorMap(target.layout.keys, [atomic_block])
-        if self.input_name in dataset_info.targets:
-            atomic_input = dataset_info.targets[self.input_name]
-            if (
-                atomic_input.quantity != target.quantity
-                or not units_are_equivalent(atomic_input.unit, target.unit)
-                or not mts.equal_metadata(
-                    atomic_input.layout, layout, check_gradients=False
-                )
-            ):
-                raise ValueError(
-                    f"Incompatible layout for atomic input {self.input_name}"
-                )
-            self.atomic_input = atomic_input
-        elif self.input_name in dataset_info.extra_data:
+        required_input = TargetInfo(layout, quantity=target.quantity, unit=target.unit)
+        if input_name in dataset_info.targets:
+            atomic_input = dataset_info.targets[input_name]
+            if not MeanPooling._valid_scalar_input(atomic_input, required_input):
+                raise ValueError(f"Incompatible layout for atomic input {input_name}")
+        elif input_name in dataset_info.extra_data:
             raise ValueError(
-                f"{self.input_name} is reserved for predicted atomic values, "
+                f"{input_name} is reserved for predicted atomic values, "
                 "but is present only in extra_data"
             )
         else:
-            self.atomic_input = TargetInfo(
-                layout, quantity=target.quantity, unit=target.unit
+            atomic_input = required_input
+        return target, atomic_input
+
+    @staticmethod
+    def _valid_scalar_input(produced: TargetInfo, requested: TargetInfo) -> bool:
+        return (
+            produced.is_scalar
+            and len(produced.layout.block().properties) == 1
+            and produced.quantity == requested.quantity
+            and units_are_equivalent(produced.unit, requested.unit)
+            and mts.equal_metadata(
+                produced.layout,
+                requested.layout,
+                check=["samples", "components"],
+                check_gradients=False,
             )
-        self.target = target
+        )
 
     def supported_outputs(self) -> dict[str, TargetInfo]:
-        return {self.output_name: self.target}
+        return self.output_infos
 
     def requested_extender_inputs(
         self, outputs: Optional[dict[str, ModelOutput]] = None
     ) -> dict[str, TargetInfo]:
-        if outputs is None or self.output_name in outputs:
-            return {self.input_name: self.atomic_input}
-        return {}
+        if outputs is None:
+            return self.input_infos
+
+        requested: dict[str, TargetInfo] = {}
+        for output_name, input_name in self.input_by_output.items():
+            if output_name in outputs:
+                requested[input_name] = self.input_infos[input_name]
+        return requested
 
     def forward(
         self,
@@ -89,15 +136,49 @@ class MeanPooling(ExtenderInterface[Hypers]):
         inputs: dict[str, TensorMap],
         selected_atoms: Optional[Labels] = None,
     ) -> dict[str, TensorMap]:
-        if self.output_name not in outputs:
-            return {}
-        if outputs[self.output_name].sample_kind != "system":
-            raise ValueError("mean_pooling only produces system-level outputs")
-        if outputs[self.output_name].explicit_gradients:
-            raise ValueError("mean_pooling does not support explicit gradients")
-        return {
-            self.output_name: mts.mean_over_samples(inputs[self.input_name], "atom")
-        }
+        result: dict[str, TensorMap] = {}
+        for output_name, input_name in self.input_by_output.items():
+            if output_name not in outputs:
+                continue
+            request = outputs[output_name]
+            if request.sample_kind != "system":
+                raise ValueError("mean_pooling only produces system-level outputs")
+            if request.explicit_gradients:
+                raise ValueError("mean_pooling does not support explicit gradients")
+            atomic_input = inputs[input_name]
+            if atomic_input.sample_names != ["system", "atom"]:
+                raise ValueError(
+                    f"mean_pooling input '{input_name}' must have sample kind 'atom'"
+                )
+            if (
+                len(atomic_input.keys) != 1
+                or atomic_input.block().components
+                or len(atomic_input.block().properties) != 1
+            ):
+                raise ValueError(
+                    f"mean_pooling input '{input_name}' must have one scalar property"
+                )
+            pooled = mts.mean_over_samples(atomic_input, "atom")
+            block = pooled.block()
+            properties = self.output_properties[output_name].to(block.values.device)
+            if block.properties != properties:
+                output_block = TensorBlock(
+                    block.values, block.samples, block.components, properties
+                )
+                for parameter in block.gradients_list():
+                    gradient = block.gradient(parameter)
+                    output_block.add_gradient(
+                        parameter,
+                        TensorBlock(
+                            gradient.values,
+                            gradient.samples,
+                            gradient.components,
+                            properties,
+                        ),
+                    )
+                pooled = TensorMap(pooled.keys, [output_block])
+            result[output_name] = pooled
+        return result
 
     def get_checkpoint(self, best_state_dict: Optional[dict[str, Any]] = None) -> dict:
         return {

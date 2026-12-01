@@ -17,13 +17,15 @@ TARGET = "mtt::bulk_modulus"
 INPUT = "mtt::extender_aux::mean_pooling::bulk_modulus"
 
 
-def bulk_modulus_info(sample_kind, num_subtargets=1, description=""):
+def bulk_modulus_info(
+    sample_kind, num_subtargets=1, description="", unit="GPa", name=TARGET
+):
     return get_generic_target_info(
-        TARGET,
+        name,
         {
             "type": "scalar",
             "quantity": "pressure",
-            "unit": "GPa",
+            "unit": unit,
             "sample_kind": sample_kind,
             "num_subtargets": num_subtargets,
             "description": description,
@@ -76,6 +78,17 @@ class TestTorchscript(TorchscriptTests, MeanPoolingTests):
 
 
 class TestInputs(InputTests, MeanPoolingTests):
+    def test_shared_input_with_equivalent_units(self, dataset_info):
+        other = "mtt::other_modulus"
+        dataset_info.targets[other] = bulk_modulus_info(
+            "system", unit="gigapascal", name=other
+        )
+        pool = self.extender_cls(
+            {"inputs": [INPUT, INPUT], "outputs": [TARGET, other]}, dataset_info
+        )
+        assert set(pool.requested_extender_inputs()) == {INPUT}
+        assert set(pool.supported_outputs()) == {TARGET, other}
+
     def test_requested_atomic_scalar(self, hypers, dataset_info):
         pool = self.extender_cls(hypers, dataset_info)
         assert pool.requested_extender_inputs({}) == {}
@@ -116,6 +129,21 @@ class TestInputs(InputTests, MeanPoolingTests):
 
 
 class TestOutputs(OutputTests, MeanPoolingTests):
+    @pytest.mark.parametrize(
+        "sample_kind, num_subtargets, message",
+        [
+            ("system", 1, "must have sample kind 'atom'"),
+            ("atom", 2, "must have one scalar property"),
+        ],
+    )
+    def test_rejects_incompatible_input_values(
+        self, hypers, dataset_info, sample_kind, num_subtargets, message
+    ):
+        pool = torch.jit.script(self.extender_cls(hypers, dataset_info))
+        layout = bulk_modulus_info(sample_kind, num_subtargets).layout
+        with pytest.raises(torch.jit.Error, match=message):
+            pool([], {TARGET: ModelOutput(sample_kind="system")}, {INPUT: layout})
+
     def test_output(self, hypers, dataset_info, dtype, device):
         pool = self.extender_cls(hypers, dataset_info).to(dtype=dtype, device=device)
         target = dataset_info.targets[TARGET].layout.to(dtype=dtype, device=device)
@@ -153,3 +181,60 @@ class TestOutputs(OutputTests, MeanPoolingTests):
                 sample_kind="system", explicit_gradients=["positions"]
             )
             pool([], {TARGET: request}, {})
+
+    @pytest.mark.parametrize("explicit_inputs", [False, True])
+    def test_multiple_outputs(self, dataset_info, explicit_inputs):
+        other_target = "mtt::other_modulus"
+        dataset_info.targets[other_target] = bulk_modulus_info(
+            "system", name=other_target
+        )
+        output_names = [TARGET, other_target]
+        if explicit_inputs:
+            input_names = ["mtt::atomic_modulus", "mtt::other_atomic_modulus"]
+            dataset_info.targets.update(
+                {name: bulk_modulus_info("atom", name=name) for name in input_names}
+            )
+            hypers = {"inputs": input_names, "outputs": output_names}
+        else:
+            input_names = [INPUT, "mtt::extender_aux::mean_pooling::other_modulus"]
+            hypers = get_extender_hypers_sanitizer(self.extender)(output_names)
+
+        (pool,), model_outputs = setup_extenders(dataset_info, {self.extender: hypers})
+        assert set(model_outputs) == set(input_names)
+        assert set(pool.supported_outputs()) == set(output_names)
+
+        outputs = {name: ModelOutput(sample_kind="system") for name in output_names}
+        inputs = {}
+        for name, values in zip(
+            input_names, ([[2.0], [4.0]], [[6.0], [10.0]]), strict=True
+        ):
+            layout = pool.requested_extender_inputs()[name].layout
+            block = TensorBlock(
+                torch.tensor(values),
+                Labels(["system", "atom"], torch.tensor([[0, 0], [0, 1]])),
+                [],
+                layout.block().properties,
+            )
+            inputs[name] = TensorMap(layout.keys, [block])
+
+        module = torch.jit.script(pool)
+        result = module([], outputs, inputs)
+        assert set(result) == set(output_names)
+        for name in output_names:
+            assert (
+                result[name].block().properties
+                == dataset_info.targets[name].layout.block().properties
+            )
+        torch.testing.assert_close(result[TARGET].block().values, torch.tensor([[3.0]]))
+        torch.testing.assert_close(
+            result[other_target].block().values, torch.tensor([[8.0]])
+        )
+
+        request = {other_target: outputs[other_target]}
+        other_input = input_names[1]
+        assert set(pool.requested_extender_inputs(request)) == {other_input}
+        result = module([], request, {other_input: inputs[other_input]})
+        assert set(result) == {other_target}
+        torch.testing.assert_close(
+            result[other_target].block().values, torch.tensor([[8.0]])
+        )

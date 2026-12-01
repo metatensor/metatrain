@@ -2,6 +2,7 @@ import copy
 import importlib
 import importlib.util
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from types import ModuleType
 from typing import Optional
@@ -14,6 +15,32 @@ from metatrain.utils.data import DatasetInfo, TargetInfo
 from metatrain.utils.hypers import init_with_defaults
 
 from .abc import ExtenderInterface
+
+
+def resolve_input_names(
+    inputs: str | list[str] | None,
+    outputs: list[str],
+    default_input_name: Callable[[str], str],
+    extender_name: str,
+) -> list[str]:
+    """Resolve one input name per output, preserving the configured order.
+
+    :param inputs: Explicit input names, or None to derive them from the outputs.
+    :param outputs: The extender's normalized output names.
+    :param default_input_name: Function deriving the input name for an output.
+    :param extender_name: Name used in validation errors.
+    :return: Input names in the same order as their corresponding outputs.
+    """
+    if inputs is None:
+        return [default_input_name(output) for output in outputs]
+    if isinstance(inputs, str):
+        inputs = [inputs]
+    if len(inputs) != len(outputs):
+        raise ValueError(
+            f"{extender_name} extender expects the same number of input and output "
+            f"targets, but got {len(inputs)} inputs and {len(outputs)} outputs"
+        )
+    return inputs
 
 
 def find_all_extenders() -> list[str]:

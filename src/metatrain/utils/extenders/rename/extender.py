@@ -6,6 +6,7 @@ from metatomic.torch import ModelOutput, System
 from metatrain.utils.data import DatasetInfo, TargetInfo
 
 from ..abc import ExtenderInterface
+from ..helpers import resolve_input_names
 from .documentation import Hypers
 
 
@@ -32,22 +33,12 @@ class Rename(ExtenderInterface[Hypers]):
         if out_names is None:
             raise ValueError("Rename extender requires at least one output target")
 
-        # Get the information for the input targets.
-        input_names = hypers["inputs"]
-        if isinstance(input_names, str):
-            input_names = [input_names]
-        elif input_names is None:
-            input_names = [
-                f"mtt::extender_aux::rename::{out_name.replace('mtt::', '')}"
-                for out_name in out_names
-            ]
-
-        if len(input_names) != len(out_names):
-            raise ValueError(
-                f"Rename extender expects the same number of input and output "
-                f"targets, but got {len(input_names)} inputs and "
-                f"{len(out_names)} outputs"
-            )
+        input_names = resolve_input_names(
+            hypers["inputs"],
+            out_names,
+            lambda output: f"mtt::extender_aux::rename::{output.replace('mtt::', '')}",
+            "Rename",
+        )
 
         # Build the target infos that the extender will request.
         self.out_targets = {}

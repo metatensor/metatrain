@@ -9,6 +9,7 @@ from metatrain.utils.data.target_info import get_generic_target_info
 from metatrain.utils.sum_over_atoms import sum_over_atoms
 
 from ..abc import ExtenderInterface
+from ..helpers import resolve_input_names
 from .documentation import Hypers
 
 
@@ -48,22 +49,14 @@ class GlobalMultipole(ExtenderInterface[Hypers]):
             )
         self.out_targets = {k: dataset_info.targets[k] for k in out_names}
 
-        # Get the information for the input targets.
-        input_names = hypers["inputs"]
-        if isinstance(input_names, str):
-            input_names = [input_names]
-        elif input_names is None:
-            input_names = [
-                f"mtt::extender_aux::global_multipoles::{out_name.replace('mtt::', '')}"
-                for out_name in out_names
-            ]
-
-        if len(input_names) != len(out_names):
-            raise ValueError(
-                f"Global multipoles extender expects the same number of input "
-                f"and output targets, but got {len(input_names)} inputs and "
-                f"{len(out_names)} outputs"
-            )
+        input_names = resolve_input_names(
+            hypers["inputs"],
+            out_names,
+            lambda output: (
+                f"mtt::extender_aux::global_multipoles::{output.replace('mtt::', '')}"
+            ),
+            "Global multipoles",
+        )
 
         # Build the target infos that the extender will request.
         self._input_target_infos = {}
