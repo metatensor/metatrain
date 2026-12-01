@@ -8,7 +8,9 @@ same. If each copy of an atom receives the same local prediction, doubling the
 cell doubles both the sum of the predictions and the atom count, leaving their
 mean unchanged.
 
-The extender takes one scalar :math:`a_i` per atom.
+Mean pooling supports the ``"atom"`` to ``"system"`` reduction. It takes one
+scalar :math:`a_i` per atom and returns one scalar per system with contributing
+atoms. Inputs with sample kind ``"atom_pair"`` are unsupported.
 For a system with :math:`N` contributing atoms, the prediction is
 
 .. math::
@@ -16,9 +18,10 @@ For a system with :math:`N` contributing atoms, the prediction is
     \hat{y} = \frac{1}{N} \sum_{i=1}^{N} a_i .
 
 If atoms are selected, the mean is taken over the selected atoms in each
-system. The system-level training label supervises the atomic predictions
-through the mean. Autograd can differentiate this reduction. Requests for
-explicit gradient blocks are unsupported.
+system. Systems with no selected atoms have no output sample. The system-level
+training label supervises the atomic predictions through the mean. Autograd
+can differentiate this reduction. Requests for explicit gradient blocks are
+unsupported.
 
 .. warning::
 

@@ -91,6 +91,12 @@ class MeanPooling(ExtenderInterface[Hypers]):
             atomic_input = dataset_info.extra_data.get(input_name)
         if atomic_input is None:
             atomic_input = required_input
+        elif atomic_input.sample_kind != "atom":
+            raise ValueError(
+                f"mean_pooling only supports atom-to-system pooling. "
+                f"Input '{input_name}' has unsupported sample kind "
+                f"'{atomic_input.sample_kind}'."
+            )
         elif not MeanPooling._valid_scalar_input(atomic_input, required_input):
             raise ValueError(f"Incompatible layout for atomic input {input_name}")
         return target, atomic_input
@@ -144,7 +150,9 @@ class MeanPooling(ExtenderInterface[Hypers]):
             atomic_input = inputs[input_name]
             if atomic_input.sample_names != ["system", "atom"]:
                 raise ValueError(
-                    f"mean_pooling input '{input_name}' must have sample kind 'atom'"
+                    f"mean_pooling only supports atom-to-system pooling. "
+                    f"Input '{input_name}' must have sample kind 'atom' "
+                    f"with samples ['system', 'atom'], got {atomic_input.sample_names}."
                 )
             if (
                 len(atomic_input.keys) != 1

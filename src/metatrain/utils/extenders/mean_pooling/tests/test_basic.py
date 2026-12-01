@@ -113,8 +113,17 @@ class TestInputs(InputTests, MeanPoolingTests):
         with pytest.raises(ValueError, match="Incompatible layout"):
             self.extender_cls(hypers, DatasetInfo("angstrom", [1], targets))
 
-    @pytest.mark.parametrize("select_atoms", [False, True])
-    def test_output_and_extradata_input(self, dataset_info, select_atoms):
+    @pytest.mark.parametrize(
+        "selected_atoms, expected_systems, expected_values",
+        [
+            (None, [[0], [1]], [[3.0], [9.0]]),
+            ([[0, 1], [1, 0]], [[0], [1]], [[4.0], [9.0]]),
+            ([[1, 0]], [[1]], [[9.0]]),
+        ],
+    )
+    def test_output_and_extradata_input(
+        self, dataset_info, selected_atoms, expected_systems, expected_values
+    ):
         name = "mtt::supplied_atomic_value"
         atomic = intensive_target_info("atom", name=name)
         dataset_info.extra_data[name] = atomic
@@ -130,21 +139,19 @@ class TestInputs(InputTests, MeanPoolingTests):
             atomic.layout.block().properties,
         )
         selection = None
-        expected = torch.tensor([[3.0], [9.0]])
-        if select_atoms:
-            selection = Labels(["system", "atom"], torch.tensor([[0, 1], [1, 0]]))
-            expected = torch.tensor([[4.0], [9.0]])
+        if selected_atoms is not None:
+            selection = Labels(["system", "atom"], torch.tensor(selected_atoms))
         result = torch.jit.script(pool)(
             [],
             {TARGET: ModelOutput(sample_kind="system")},
             {name: TensorMap(atomic.layout.keys, [block])},
             selection,
         )[TARGET].block()
-        assert result.samples == Labels.range("system", 2)
+        assert result.samples == Labels("system", torch.tensor(expected_systems))
         assert (
             result.properties == dataset_info.targets[TARGET].layout.block().properties
         )
-        torch.testing.assert_close(result.values, expected)
+        torch.testing.assert_close(result.values, torch.tensor(expected_values))
 
     def test_incompatible_extradata_input(self, hypers):
         dataset = DatasetInfo(
@@ -155,6 +162,19 @@ class TestInputs(InputTests, MeanPoolingTests):
         )
         with pytest.raises(ValueError, match=f"Incompatible layout.*{INPUT}"):
             setup_extenders(dataset, {self.extender: hypers})
+
+    @pytest.mark.parametrize("source", ["targets", "extra_data"])
+    def test_atom_pair_input_metadata_is_rejected(self, dataset_info, source):
+        name = "mtt::pair_value"
+        getattr(dataset_info, source)[name] = intensive_target_info(
+            "atom_pair", name=name
+        )
+        options = {self.extender: {"inputs": name, "outputs": TARGET}}
+        with pytest.raises(
+            ValueError,
+            match=f"atom-to-system pooling.*'{name}'.*sample kind 'atom_pair'",
+        ):
+            setup_extenders(dataset_info, options)
 
     def test_target_layout(self, hypers):
         with pytest.raises(UnavailableOutputError, match="Missing"):
@@ -172,6 +192,7 @@ class TestOutputs(OutputTests, MeanPoolingTests):
         "sample_kind, num_subtargets, message",
         [
             ("system", 1, "must have sample kind 'atom'"),
+            ("atom_pair", 1, "atom-to-system pooling.*first_atom.*second_atom"),
             ("atom", 2, "must have one scalar property"),
         ],
     )
