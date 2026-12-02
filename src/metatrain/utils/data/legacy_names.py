@@ -86,6 +86,8 @@ def _rename_target_info(target_info: TargetInfo) -> TargetInfo:
 def _rename_mapping(mapping: Any) -> None:
     """Rename the legacy force key inside dicts and lists stored in a checkpoint.
 
+    Serialized tensor maps found on the way get their labels renamed as well.
+
     :param mapping: A checkpoint fragment. Nested dicts and lists are updated
         in place. Other objects are ignored.
     """
@@ -95,14 +97,38 @@ def _rename_mapping(mapping: Any) -> None:
             and NON_CONSERVATIVE_FORCE not in mapping
         ):
             mapping[NON_CONSERVATIVE_FORCE] = mapping.pop(LEGACY_NON_CONSERVATIVE_FORCE)
-        for value in mapping.values():
+        for key, value in mapping.items():
+            mapping[key] = _rename_serialized_tensor_map(value)
             _rename_mapping(value)
     elif isinstance(mapping, list):
         for index, value in enumerate(mapping):
             if value == LEGACY_NON_CONSERVATIVE_FORCE:
                 mapping[index] = NON_CONSERVATIVE_FORCE
             else:
+                mapping[index] = _rename_serialized_tensor_map(value)
                 _rename_mapping(value)
+
+
+def _rename_serialized_tensor_map(value: Any) -> Any:
+    """Rename the labels of a tensor map serialized by metatensor-learn.
+
+    ``metatensor.learn.nn.Module`` keeps its tensor map buffers in ``_extra_state`` as
+    ``("metatensor.TensorMap", buffer, empty_tensor)``. The scaler's scale tables are
+    stored this way, with the property labels of their target.
+
+    :param value: A checkpoint fragment.
+    :return: The tuple with a renamed buffer, or ``value`` itself when it is not a
+        serialized tensor map.
+    """
+    if (
+        isinstance(value, tuple)
+        and len(value) == 3
+        and isinstance(value[0], str)
+        and value[0] == "metatensor.TensorMap"
+        and isinstance(value[1], torch.Tensor)
+    ):
+        return (value[0], _rename_buffer(value[1]), value[2])
+    return value
 
 
 def _rename_buffer(value: torch.Tensor) -> torch.Tensor:
@@ -138,11 +164,11 @@ def _rename_state_dict(state_dict: dict) -> dict:
 def upgrade_legacy_non_conservative_force(checkpoint: dict) -> None:
     """Rename ``non_conservative_forces`` to ``non_conservative_force`` in-place.
 
-    Covers dataset layouts, serialized scaler and composition buffers, state-dict
-    key paths, and target-keyed model and training hypers (such as LLPR ensembles
-    and SOAP-BPNN heads). Nested ``wrapped_model_checkpoint`` entries (LLPR) are
-    updated as well. Checkpoints that already use the singular name are left
-    unchanged.
+    Covers dataset layouts, serialized scaler and composition buffers (including the
+    scale tables the scaler keeps in ``_extra_state``), state-dict key paths, and
+    target-keyed model and training hypers (such as LLPR ensembles and SOAP-BPNN
+    heads). Nested ``wrapped_model_checkpoint`` entries (LLPR) are updated as well.
+    Checkpoints that already use the singular name are left unchanged.
 
     :param checkpoint: Checkpoint dictionary to update.
     """
