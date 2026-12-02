@@ -2,6 +2,8 @@ import metatensor.torch as mts
 import torch
 from metatensor.torch import Labels, TensorBlock, TensorMap
 
+from metatrain.scaler import Scaler
+from metatrain.utils.architectures import get_default_hypers
 from metatrain.utils.data import DatasetInfo
 from metatrain.utils.data.legacy_names import (
     LEGACY_NON_CONSERVATIVE_FORCE,
@@ -78,6 +80,26 @@ def test_upgrade_renames_property_label_and_scaler_buffer():
         loaded = mts.load_buffer(state_dict[key])
         assert loaded.block().properties.names == ["non_conservative_force"]
     assert torch.equal(state_dict["scaler.dummy_buffer"], torch.zeros(1))
+
+
+def test_upgrade_renames_scaler_scale_tables():
+    """The scaler keeps its scale tables, labelled like the target, in _extra_state."""
+    dataset_info = DatasetInfo(
+        length_unit="angstrom",
+        atomic_types=[1],
+        targets={
+            "non_conservative_force": _force_target(LEGACY_NON_CONSERVATIVE_FORCE)
+        },
+    )
+    scaler = Scaler(get_default_hypers("scaler")["model"], dataset_info)
+    checkpoint = scaler.get_checkpoint()
+    upgrade_legacy_non_conservative_force(checkpoint)
+
+    loaded = Scaler.load_checkpoint(checkpoint, context="export").model
+    for scales in (loaded.scales, loaded.per_target_scales, loaded.per_property_scales):
+        assert scales["non_conservative_force"].block().properties.names == [
+            "non_conservative_force"
+        ]
 
 
 def test_upgrade_renames_legacy_target_key_and_state_dict_path():
