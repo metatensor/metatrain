@@ -32,6 +32,10 @@ Fixed
 - Targets whose values are all zero for an atomic type, such as spin densities of
   elements found only in closed-shell molecules, no longer become NaN when their
   scales are removed during training (#1368).
+- Fine-tuning checkpoints saved before ``non_conservative_forces`` was renamed to
+  ``non_conservative_force`` works again: the old name is renamed when the
+  checkpoint is loaded, and training options that still use it give a deprecation
+  warning (#1291).
 - PET with smooth attention weights are now computed in log space with soft-capping,
   and it no longer yields NaN forces, stresses and parameter gradients in float32 when
   the neighbor that the central atom attends to most sits deep in the cutoff tail (#1356).
