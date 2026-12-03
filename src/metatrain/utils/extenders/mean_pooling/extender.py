@@ -8,11 +8,32 @@ from metatrain.utils.data import DatasetInfo, TargetInfo
 from metatrain.utils.units import units_are_equivalent
 
 from ..abc import ExtenderInterface
-from ..helpers import (
-    UnavailableOutputError,
-    resolve_input_names,
-)
+from ..helpers import UnavailableOutputError
 from .documentation import Hypers
+
+
+def _resolve_input_names(
+    inputs: str | list[str] | None, outputs: list[str]
+) -> list[str]:
+    """Resolve one input name per output, preserving the configured order.
+
+    :param inputs: Explicit input names, or None to derive them from the outputs.
+    :param outputs: The normalized list of output names.
+    :return: Input names in the same order as their corresponding outputs.
+    """
+    if inputs is None:
+        return [
+            f"mtt::extender_aux::mean_pooling::{output.removeprefix('mtt::')}"
+            for output in outputs
+        ]
+    if isinstance(inputs, str):
+        inputs = [inputs]
+    if len(inputs) != len(outputs):
+        raise ValueError(
+            "mean_pooling extender expects the same number of input and output "
+            f"targets, but got {len(inputs)} inputs and {len(outputs)} outputs"
+        )
+    return inputs
 
 
 class MeanPooling(ExtenderInterface[Hypers]):
@@ -33,14 +54,7 @@ class MeanPooling(ExtenderInterface[Hypers]):
         if not output_names or len(set(output_names)) != len(output_names):
             raise ValueError("mean_pooling requires one or more distinct outputs")
 
-        input_names = resolve_input_names(
-            hypers.get("inputs"),
-            output_names,
-            lambda output: (
-                f"mtt::extender_aux::mean_pooling::{output.removeprefix('mtt::')}"
-            ),
-            "mean_pooling",
-        )
+        input_names = _resolve_input_names(hypers.get("inputs"), output_names)
 
         self.input_by_output: dict[str, str] = {}
         self.input_infos: dict[str, TargetInfo] = {}

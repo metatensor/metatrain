@@ -78,6 +78,13 @@ class TestTorchscript(TorchscriptTests, MeanPoolingTests):
 
 
 class TestInputs(InputTests, MeanPoolingTests):
+    def test_requires_an_input_name_for_each_output(self, dataset_info):
+        other = "mtt::other_intensive_target"
+        dataset_info.targets[other] = intensive_target_info("system", name=other)
+        options = {self.extender: {"inputs": INPUT, "outputs": [TARGET, other]}}
+        with pytest.raises(ValueError, match="got 1 inputs and 2 outputs"):
+            setup_extenders(dataset_info, options)
+
     def test_shared_input_with_equivalent_units(self, dataset_info):
         other = "mtt::other_intensive_target"
         dataset_info.targets[TARGET] = intensive_target_info("system", unit="A")

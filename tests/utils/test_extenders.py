@@ -8,29 +8,8 @@ from metatrain.utils.extenders.helpers import (
     get_default_hypers,
     get_requested_inputs,
     load_extender,
-    resolve_input_names,
     setup_extenders,
 )
-
-
-@pytest.mark.parametrize(
-    "inputs, outputs, expected",
-    [
-        ("atomic", ["system"], ["atomic"]),
-        (["atomic_b", "atomic_a"], ["system_a", "system_b"], ["atomic_b", "atomic_a"]),
-        (None, ["system_b", "system_a"], ["aux::system_b", "aux::system_a"]),
-        (None, [], []),
-    ],
-)
-def test_resolve_input_names(inputs, outputs, expected):
-    assert resolve_input_names(
-        inputs, outputs, lambda name: f"aux::{name}", "Test"
-    ) == (expected)
-
-
-def test_resolve_input_names_rejects_mismatched_lengths():
-    with pytest.raises(ValueError, match="got 1 inputs and 2 outputs"):
-        resolve_input_names("atomic", ["a", "b"], str, "Test")
 
 
 @pytest.fixture
