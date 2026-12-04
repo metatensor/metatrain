@@ -163,6 +163,17 @@ def test_llpr_deprecated_target_name_in_ensembles(monkeypatch, tmp_path):
     model = load_atomistic_model("model-llpr.pt")
     assert "mtt::aux::non_conservative_force_ensemble" in model.capabilities().outputs
 
+    # a restart compares `num_ensemble_members` with the hypers in the checkpoint,
+    # which use the new name
+    Path("llpr-restart").mkdir()
+    with pytest.warns(DeprecationWarning, match=match):
+        train_model(
+            options,
+            output="model-llpr-restart.pt",
+            checkpoint_dir="llpr-restart",
+            restart_from="model-llpr.ckpt",
+        )
+
 
 def test_with_old_llpr_checkpoint(monkeypatch, tmp_path):
     """
