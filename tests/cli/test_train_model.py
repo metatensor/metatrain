@@ -1561,6 +1561,47 @@ def test_train_deprecated_target_name_in_training_option(
     assert any(f"instead in the '{name}' option" in str(w.message) for w in record)
 
 
+@pytest.mark.parametrize(
+    "options_path, name, value",
+    [
+        (OPTIONS_PET_PATH, "readout_type", "one-hot"),
+        (OPTIONS_PET_PATH, "head_type", "per_block"),
+        (OPTIONS_PATH, "heads", "linear"),
+    ],
+)
+def test_train_deprecated_target_name_in_model_option(
+    monkeypatch, tmp_path, options_path, name, value
+):
+    """Model hypers keyed by target name get the target rename too."""
+    monkeypatch.chdir(tmp_path)
+    ase.io.write("ethanol.xyz", ase.io.read(DATASET_PATH_ETHANOL, ":10"))
+
+    options = OmegaConf.load(options_path)
+    options["training_set"]["systems"]["read_from"] = "ethanol.xyz"
+    options["training_set"]["targets"]["energy"]["key"] = "energy"
+    options["training_set"]["targets"]["non_conservative_forces"] = OmegaConf.create(
+        {
+            "key": "forces",
+            "quantity": "force",
+            "unit": "eV/A",
+            "sample_kind": "atom",
+            "type": {"cartesian": {"rank": 1}},
+        }
+    )
+    options["architecture"]["training"]["batch_size"] = 2
+    options["architecture"]["training"]["num_epochs"] = 1
+    options["architecture"]["model"] = {name: {"non_conservative_forces": value}}
+
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        raw_train_model(options)
+    assert any(f"instead in the '{name}' option" in str(w.message) for w in record)
+
+    checkpoint = torch.load("model.ckpt", weights_only=False)
+    hypers = checkpoint["core"]["model_data"]["model_hypers"]
+    assert hypers[name] == {"non_conservative_force": value}
+
+
 @pytest.mark.skipif(not WANDB_AVAILABLE.present, reason=WANDB_AVAILABLE.message)
 @pytest.mark.skipif(
     sys.platform == "win32",
