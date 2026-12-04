@@ -549,16 +549,27 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
                     "upgrade the checkpoint failed."
                 ) from e
 
-        # #1153 renamed the target without a checkpoint migration. Apply the
-        # rename even when the checkpoint version already matches, and for
-        # architectures other than PET and LLPR.
-        upgrade_legacy_non_conservative_force(checkpoint)
+            # #1153 renamed the target without a checkpoint migration. Apply the
+            # rename to every architecture upgraded here, not only PET and LLPR.
+            # Every architecture has bumped its checkpoint version since #1153, so
+            # checkpoints at the current version were saved after the rename. They
+            # are left alone: a name such as `mtt::non_conservative_forces` in them
+            # is a target of its own.
+            upgrade_legacy_non_conservative_force(checkpoint)
 
     # The MetatrainModel wrapper keeps its own dataset info beside `core`, and that
     # dict carries no architecture name of its own, so the rename above would skip it.
     # Leaving it behind splits the model in two: the architecture would know the target
     # under the new name while the wrapper still announced the old one.
-    elif isinstance(checkpoint, dict) and "dataset_info" in checkpoint:
+    elif (
+        isinstance(checkpoint, dict)
+        and "dataset_info" in checkpoint
+        and "core" in checkpoint
+        and checkpoint["core"].get("model_ckpt_version", 1)
+        < _find_model_class(
+            checkpoint["core"]["architecture_name"]
+        ).__checkpoint_version__
+    ):
         upgrade_legacy_non_conservative_force(checkpoint)
 
     # Continue to recursively search for models in the checkpoint and upgrade them.

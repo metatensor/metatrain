@@ -69,6 +69,21 @@ def rename_label_column(
     return TensorMap(keys=column(tensor_map.keys), blocks=blocks)
 
 
+def _new_target_name(name: Any) -> Any:
+    """Return the current name of a target that may use the legacy force name.
+
+    :param name: Target name, or any other checkpoint value.
+    :return: ``non_conservative_force`` for ``non_conservative_forces``, with any
+        ``/<variant>`` suffix kept. Other values are returned unchanged.
+    """
+    if isinstance(name, str) and (
+        name == LEGACY_NON_CONSERVATIVE_FORCE
+        or name.startswith(f"{LEGACY_NON_CONSERVATIVE_FORCE}/")
+    ):
+        return NON_CONSERVATIVE_FORCE + name[len(LEGACY_NON_CONSERVATIVE_FORCE) :]
+    return name
+
+
 def _rename_target_info(target_info: TargetInfo) -> TargetInfo:
     layout = rename_label_column(
         target_info.layout, LEGACY_NON_CONSERVATIVE_FORCE, NON_CONSERVATIVE_FORCE
@@ -92,18 +107,17 @@ def _rename_mapping(mapping: Any) -> None:
         in place. Other objects are ignored.
     """
     if isinstance(mapping, dict):
-        if (
-            LEGACY_NON_CONSERVATIVE_FORCE in mapping
-            and NON_CONSERVATIVE_FORCE not in mapping
-        ):
-            mapping[NON_CONSERVATIVE_FORCE] = mapping.pop(LEGACY_NON_CONSERVATIVE_FORCE)
+        for key in list(mapping):
+            new_key = _new_target_name(key)
+            if new_key != key and new_key not in mapping:
+                mapping[new_key] = mapping.pop(key)
         for key, value in mapping.items():
             mapping[key] = _rename_serialized_tensor_map(value)
             _rename_mapping(value)
     elif isinstance(mapping, list):
         for index, value in enumerate(mapping):
-            if value == LEGACY_NON_CONSERVATIVE_FORCE:
-                mapping[index] = NON_CONSERVATIVE_FORCE
+            if (new_value := _new_target_name(value)) != value:
+                mapping[index] = new_value
             else:
                 mapping[index] = _rename_serialized_tensor_map(value)
                 _rename_mapping(value)
@@ -148,7 +162,16 @@ def _rename_buffer(value: torch.Tensor) -> torch.Tensor:
 def _rename_state_dict(state_dict: dict) -> dict:
     updated = {}
     for key, value in state_dict.items():
-        new_key = key.replace(LEGACY_NON_CONSERVATIVE_FORCE, NON_CONSERVATIVE_FORCE)
+        # A path segment is renamed only when it is the legacy target name, as in
+        # ``node_heads.non_conservative_forces.0.weight``, optionally followed by the
+        # ``___<n>`` suffix of the last layers. Other targets that contain the name,
+        # such as ``mtt::non_conservative_forces``, keep their keys.
+        new_key = ".".join(
+            _new_target_name(name) + separator + suffix
+            for name, separator, suffix in (
+                segment.partition("___") for segment in key.split(".")
+            )
+        )
         if (
             isinstance(value, torch.Tensor)
             and key.endswith("_buffer")
@@ -183,13 +206,7 @@ def upgrade_legacy_non_conservative_force(checkpoint: dict) -> None:
         dataset_info = holder.get("dataset_info")
         if dataset_info is not None and hasattr(dataset_info, "targets"):
             targets = dataset_info.targets
-            if (
-                LEGACY_NON_CONSERVATIVE_FORCE in targets
-                and NON_CONSERVATIVE_FORCE not in targets
-            ):
-                targets[NON_CONSERVATIVE_FORCE] = targets.pop(
-                    LEGACY_NON_CONSERVATIVE_FORCE
-                )
+            _rename_mapping(targets)
             for name, target_info in list(targets.items()):
                 targets[name] = _rename_target_info(target_info)
 
