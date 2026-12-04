@@ -1,7 +1,9 @@
 import metatensor.torch as mts
 import torch
 from metatensor.torch import Labels, TensorBlock, TensorMap
+from omegaconf import DictConfig
 
+from metatrain.pet import PET
 from metatrain.scaler import Scaler
 from metatrain.utils.architectures import get_default_hypers
 from metatrain.utils.data import DatasetInfo
@@ -9,7 +11,9 @@ from metatrain.utils.data.legacy_names import (
     LEGACY_NON_CONSERVATIVE_FORCE,
     upgrade_legacy_non_conservative_force,
 )
-from metatrain.utils.data.target_info import TargetInfo
+from metatrain.utils.data.target_info import TargetInfo, get_generic_target_info
+from metatrain.utils.io import model_from_checkpoint
+from metatrain.utils.wrapper import MetatrainModel
 
 
 def _force_target(property_name: str) -> TargetInfo:
@@ -137,6 +141,83 @@ def test_upgrade_renames_legacy_target_key_and_state_dict_path():
         "backend.node_heads.non_conservative_force.0.weight"
         in checkpoint["model_state_dict"]
     )
+
+
+def test_upgrade_renames_only_legacy_target_path_segments():
+    """Keys of targets that only contain the legacy name are left alone."""
+    weight = torch.zeros(1)
+    checkpoint = {
+        "model_data": {
+            "dataset_info": DatasetInfo(
+                length_unit="angstrom",
+                atomic_types=[1],
+                targets={
+                    "non_conservative_forces/dft": _force_target(
+                        LEGACY_NON_CONSERVATIVE_FORCE
+                    ),
+                    "mtt::non_conservative_forces": _force_target(
+                        LEGACY_NON_CONSERVATIVE_FORCE
+                    ),
+                },
+            ),
+        },
+        "model_state_dict": {
+            "node_last_layers.non_conservative_forces.0."
+            "non_conservative_forces___0.weight": weight,
+            "node_heads.non_conservative_forces/dft.0.weight": weight,
+            "node_heads.mtt::non_conservative_forces.0.weight": weight,
+            "node_last_layers.mtt::non_conservative_forces.0."
+            "mtt::non_conservative_forces___0.weight": weight,
+        },
+        "best_model_state_dict": None,
+    }
+    upgrade_legacy_non_conservative_force(checkpoint)
+
+    assert list(checkpoint["model_state_dict"]) == [
+        "node_last_layers.non_conservative_force.0.non_conservative_force___0.weight",
+        "node_heads.non_conservative_force/dft.0.weight",
+        "node_heads.mtt::non_conservative_forces.0.weight",
+        "node_last_layers.mtt::non_conservative_forces.0."
+        "mtt::non_conservative_forces___0.weight",
+    ]
+    targets = checkpoint["model_data"]["dataset_info"].targets
+    assert set(targets) == {
+        "non_conservative_force/dft",
+        "mtt::non_conservative_forces",
+    }
+
+
+def test_current_checkpoint_with_force_like_target_name_loads():
+    """A checkpoint at the current version is not renamed when it is loaded."""
+    target_info = get_generic_target_info(
+        "mtt::non_conservative_forces",
+        DictConfig(
+            {
+                "quantity": "force",
+                "unit": "eV/A",
+                "type": {"cartesian": {"rank": 1}},
+                "sample_kind": "atom",
+                "num_subtargets": 1,
+            }
+        ),
+    )
+    dataset_info = DatasetInfo(
+        length_unit="angstrom",
+        atomic_types=[1, 6],
+        targets={"mtt::non_conservative_forces": target_info},
+    )
+    model = MetatrainModel(
+        core=PET(get_default_hypers("pet")["model"], dataset_info),
+        additive_models=[],
+        scaler=None,
+        dataset_info=dataset_info,
+    )
+
+    loaded = model_from_checkpoint(model.get_checkpoint(), "export")
+
+    for info in (loaded.dataset_info, loaded.core.dataset_info):
+        layout = info.targets["mtt::non_conservative_forces"].layout
+        assert layout.block().properties.names == [LEGACY_NON_CONSERVATIVE_FORCE]
 
 
 def test_upgrade_renames_target_keyed_model_hypers():
