@@ -1470,6 +1470,49 @@ def test_train_memmap_dataset(monkeypatch, tmp_path, options_pet):
     train_model(options_pet)
 
 
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("loss", {"non_conservative_forces": {"weight": 0.1}}),
+        ("fixed_scaling_weights", {"non_conservative_forces": 1.0}),
+        ("atomic_baseline", {"non_conservative_forces": 0.0}),
+        ("per_structure_targets", ["non_conservative_forces"]),
+    ],
+)
+def test_train_deprecated_target_name_in_training_option(
+    monkeypatch, tmp_path, options_pet, name, value
+):
+    """Training options keyed by target name get the target rename too."""
+    monkeypatch.chdir(tmp_path)
+    ase.io.write("ethanol.xyz", ase.io.read(DATASET_PATH_ETHANOL, ":10"))
+
+    options_pet["training_set"]["systems"]["read_from"] = "ethanol.xyz"
+    options_pet["training_set"]["targets"]["energy"]["key"] = "energy"
+    options_pet["training_set"]["targets"]["non_conservative_forces"] = (
+        OmegaConf.create(
+            {
+                "key": "forces",
+                "quantity": "force",
+                "unit": "eV/A",
+                "sample_kind": "atom",
+                "type": {"cartesian": {"rank": 1}},
+            }
+        )
+    )
+    options_pet["architecture"]["training"]["batch_size"] = 2
+    options_pet["architecture"]["training"][name] = value
+
+    # without `setup_logging`, which sends the warnings to the logger
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        raw_train_model(options_pet)
+
+    option = OmegaConf.load("options_restart.yaml")["architecture"]["training"][name]
+    assert "non_conservative_force" in option
+    assert "non_conservative_forces" not in option
+    assert any(f"instead in the '{name}' option" in str(w.message) for w in record)
+
+
 @pytest.mark.skipif(not WANDB_AVAILABLE.present, reason=WANDB_AVAILABLE.message)
 @pytest.mark.skipif(
     sys.platform == "win32",
