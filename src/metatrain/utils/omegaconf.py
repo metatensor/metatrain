@@ -20,31 +20,44 @@ DEPRECATED_METATOMIC_TARGET_NAMES = {
     "masses": "mass",
     "velocities": "velocity",
     "charges": "charge",
+    "non_conservative_forces": "non_conservative_force",
 }
 
 
-def _rename_deprecated_target_names(targets: DictConfig) -> DictConfig:
+def _rename_deprecated_target_names(
+    targets: Union[DictConfig, ListConfig], section: str = "target dict"
+) -> Union[DictConfig, ListConfig]:
     """
     Rename plural target names to singular form as they are deprecated in metatomic
     0.1.12 and emit :py:class:`DeprecationWarning`
 
-    :param targets: the targets section of dataset configuration
-    :return: targets dict without deprecated metatomic names
+    :param targets: the targets section of dataset configuration, another option keyed
+        by target name (such as ``loss``), or a list of target names (such as
+        ``per_structure_targets``)
+    :param section: description of ``targets`` used in the messages
+    :return: ``targets`` without deprecated metatomic names
     """
-
-    for old, new in DEPRECATED_METATOMIC_TARGET_NAMES.items():
-        if old in targets:
-            if new in targets:
-                raise ValueError(
-                    f"target dict contains both '{old}' (deprecated) and "
-                    f"'{new}', please remove the deprecated key"
-                )
-            warnings.warn(
-                f"'{old}' target name is deprecated, please update the "
-                f"input YAML to use '{new}' instead",
-                DeprecationWarning,
-                stacklevel=3,
+    names = list(targets)
+    for old in names:
+        # variants such as `non_conservative_forces/dft` keep their suffix
+        base, slash, variant = old.partition("/")
+        if base not in DEPRECATED_METATOMIC_TARGET_NAMES:
+            continue
+        new = DEPRECATED_METATOMIC_TARGET_NAMES[base] + slash + variant
+        if new in names:
+            raise ValueError(
+                f"{section} contains both '{old}' (deprecated) and "
+                f"'{new}', please remove the deprecated key"
             )
+        warnings.warn(
+            f"'{old}' target name is deprecated, please update the "
+            f"input YAML to use '{new}' instead in the {section}",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        if isinstance(targets, ListConfig):
+            targets[names.index(old)] = new
+        else:
             targets[new] = targets.pop(old)
 
     return targets

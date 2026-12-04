@@ -6,12 +6,13 @@ import os
 import random
 import re
 import shutil
+import warnings
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Union, cast
 
 import numpy as np
 import torch
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch.utils.data import Subset
 
 from metatrain.utils.data import Dataset
@@ -31,6 +32,7 @@ from ..utils.data import (
     load_indices,
 )
 from ..utils.data.dataset import _save_indices, _train_test_random_split
+from ..utils.data.legacy_names import _new_target_name
 from ..utils.devices import pick_devices
 from ..utils.distributed.logging import is_main_process
 from ..utils.errors import ArchitectureError, OutOfMemoryError
@@ -43,6 +45,7 @@ from ..utils.io import (
 from ..utils.logging import WandbHandler, human_readable
 from ..utils.omegaconf import (
     BASE_OPTIONS,
+    _rename_deprecated_target_names,
     check_units,
     expand_dataset_config,
     expand_loss_config,
@@ -292,6 +295,44 @@ def train_model(
     ###########################
     # MERGE OPTIONS ###########
     ###########################
+
+    # Options keyed by target name use the same names as the dataset config, so they
+    # get the same renames, as in `loss: {non_conservative_forces: ...}`. This runs
+    # before `input_options` is copied, which gives the model hypers checked against
+    # the checkpoint on restart.
+    for section, name in [
+        ("training", "loss"),
+        ("training", "fixed_scaling_weights"),
+        ("training", "atomic_baseline"),
+        ("training", "per_structure_targets"),
+        ("model", "num_ensemble_members"),  # LLPR
+        ("model", "readout_type"),  # PET
+        ("model", "head_type"),  # PET
+        ("model", "heads"),  # SOAP-BPNN, SPACE
+    ]:
+        option = options["architecture"].get(section, {}).get(name)
+        if isinstance(option, (DictConfig, ListConfig)):
+            _rename_deprecated_target_names(option, f"'{name}' option")
+
+    # `inherit_heads` maps targets of the dataset config to targets of the checkpoint,
+    # where the checkpoint upgrade renames `non_conservative_forces` only
+    inherit_heads = (
+        options["architecture"]
+        .get("training", {})
+        .get("finetune", {})
+        .get("inherit_heads")
+    )
+    if isinstance(inherit_heads, DictConfig):
+        _rename_deprecated_target_names(inherit_heads, "'inherit_heads' option")
+        for target, source in inherit_heads.items():
+            if (new_source := _new_target_name(source)) != source:
+                warnings.warn(
+                    f"'{source}' target name is deprecated, please update the input "
+                    f"YAML to use '{new_source}' instead in the 'inherit_heads' option",
+                    DeprecationWarning,
+                    stacklevel=2,
+                )
+                inherit_heads[target] = new_source
 
     input_options = copy.deepcopy(options)
     options = OmegaConf.merge(

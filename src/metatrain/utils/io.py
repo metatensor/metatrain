@@ -18,6 +18,7 @@ from .architectures import (
     get_default_hypers,
     import_architecture,
 )
+from .data.legacy_names import upgrade_legacy_non_conservative_force
 from .extenders.helpers import load_extender
 from .wrapper import MetatrainModel
 
@@ -498,6 +499,7 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
 
     :return: The upgraded checkpoint.
     """
+    rename_parts = False
     if isinstance(checkpoint, dict) and "architecture_name" in checkpoint:
         # Upgrade this checkpoint.
         architecture_name = checkpoint["architecture_name"]
@@ -548,6 +550,30 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
                     "upgrade the checkpoint failed."
                 ) from e
 
+            # #1153 renamed the target without a checkpoint migration. Apply the
+            # rename to every architecture upgraded here, not only PET and LLPR.
+            # Every architecture has bumped its checkpoint version since #1153, so
+            # checkpoints at the current version were saved after the rename. They
+            # are left alone: a name such as `mtt::non_conservative_forces` in them
+            # is a target of its own.
+            upgrade_legacy_non_conservative_force(checkpoint)
+
+    # The MetatrainModel wrapper keeps its own dataset info beside `core`, and that
+    # dict carries no architecture name of its own, so the rename above would skip it.
+    # Leaving it behind splits the model in two: the architecture would know the target
+    # under the new name while the wrapper still announced the old one.
+    elif (
+        isinstance(checkpoint, dict)
+        and "dataset_info" in checkpoint
+        and "core" in checkpoint
+        and checkpoint["core"].get("model_ckpt_version", 1)
+        < _find_model_class(
+            checkpoint["core"]["architecture_name"]
+        ).__checkpoint_version__
+    ):
+        upgrade_legacy_non_conservative_force(checkpoint)
+        rename_parts = True
+
     # Continue to recursively search for models in the checkpoint and upgrade them.
     if isinstance(checkpoint, dict):
         for k, v in checkpoint.items():
@@ -555,6 +581,21 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
     elif isinstance(checkpoint, list):
         for i, v in enumerate(checkpoint):
             checkpoint[i] = upgrade_checkpoint(v)
+
+    # The scaler, additive models and extenders next to an old core can already be at
+    # their current version (the scaler and composition model reached v3 before the
+    # rename), so the recursion above leaves their old name in their dataset info and
+    # scale tables, and the scaler would leave the renamed output unscaled. They are
+    # renamed after the recursion: an older scaler's own upgrade expects the names it
+    # was saved with.
+    if rename_parts:
+        for part in [
+            checkpoint.get("scaler"),
+            *checkpoint.get("additive_models", []),
+            *checkpoint.get("extenders", []),
+        ]:
+            if part is not None:
+                upgrade_legacy_non_conservative_force(part)
 
     return checkpoint
 
