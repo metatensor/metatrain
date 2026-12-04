@@ -499,6 +499,7 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
 
     :return: The upgraded checkpoint.
     """
+    rename_parts = False
     if isinstance(checkpoint, dict) and "architecture_name" in checkpoint:
         # Upgrade this checkpoint.
         architecture_name = checkpoint["architecture_name"]
@@ -571,6 +572,7 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
         ).__checkpoint_version__
     ):
         upgrade_legacy_non_conservative_force(checkpoint)
+        rename_parts = True
 
     # Continue to recursively search for models in the checkpoint and upgrade them.
     if isinstance(checkpoint, dict):
@@ -579,6 +581,21 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
     elif isinstance(checkpoint, list):
         for i, v in enumerate(checkpoint):
             checkpoint[i] = upgrade_checkpoint(v)
+
+    # The scaler, additive models and extenders next to an old core can already be at
+    # their current version (the scaler and composition model reached v3 before the
+    # rename), so the recursion above leaves their old name in their dataset info and
+    # scale tables, and the scaler would leave the renamed output unscaled. They are
+    # renamed after the recursion: an older scaler's own upgrade expects the names it
+    # was saved with.
+    if rename_parts:
+        for part in [
+            checkpoint.get("scaler"),
+            *checkpoint.get("additive_models", []),
+            *checkpoint.get("extenders", []),
+        ]:
+            if part is not None:
+                upgrade_legacy_non_conservative_force(part)
 
     return checkpoint
 
