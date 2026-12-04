@@ -306,6 +306,9 @@ def train_model(
         ("training", "atomic_baseline"),
         ("training", "per_structure_targets"),
         ("model", "num_ensemble_members"),  # LLPR
+        ("model", "readout_type"),  # PET
+        ("model", "head_type"),  # PET
+        ("model", "heads"),  # SOAP-BPNN, SPACE
     ]:
         option = options["architecture"].get(section, {}).get(name)
         if isinstance(option, (DictConfig, ListConfig)):
