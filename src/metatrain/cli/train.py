@@ -294,6 +294,21 @@ def train_model(
     # MERGE OPTIONS ###########
     ###########################
 
+    # Options keyed by target name use the same names as the dataset config, so they
+    # get the same renames, as in `loss: {non_conservative_forces: ...}`. This runs
+    # before `input_options` is copied, which gives the model hypers checked against
+    # the checkpoint on restart.
+    for section, name in [
+        ("training", "loss"),
+        ("training", "fixed_scaling_weights"),
+        ("training", "atomic_baseline"),
+        ("training", "per_structure_targets"),
+        ("model", "num_ensemble_members"),  # LLPR
+    ]:
+        option = options["architecture"].get(section, {}).get(name)
+        if isinstance(option, (DictConfig, ListConfig)):
+            _rename_deprecated_target_names(option, f"'{name}' option")
+
     input_options = copy.deepcopy(options)
     options = OmegaConf.merge(
         BASE_OPTIONS,
@@ -540,19 +555,6 @@ def train_model(
             else:
                 test_indices.append(None)
             test_datasets.append(dataset)
-
-    # Options keyed by target name use the same names as the dataset config, so they
-    # get the same renames, as in `loss: {non_conservative_forces: ...}`
-    for section, name in [
-        ("training", "loss"),
-        ("training", "fixed_scaling_weights"),
-        ("training", "atomic_baseline"),
-        ("training", "per_structure_targets"),
-        ("model", "num_ensemble_members"),  # LLPR
-    ]:
-        option = options["architecture"].get(section, {}).get(name)
-        if isinstance(option, (DictConfig, ListConfig)):
-            _rename_deprecated_target_names(option, f"'{name}' option")
 
     # Expand loss options and finalize the hypers
     options = expand_loss_config(options)
