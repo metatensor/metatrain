@@ -1,5 +1,6 @@
 import copy
 import glob
+import gzip
 import logging
 import os
 import re
@@ -964,6 +965,53 @@ def test_transfer_learn_inherit_heads_invalid_destination(
     match = "destination target name 'mtt::foo' was not found"
     with pytest.raises(ArchitectureError, match=match):
         train_model(options_pet_transfer_learn_invalid_dest)
+
+
+@pytest.mark.parametrize("target", ["mtt::force", "non_conservative_forces"])
+def test_transfer_learn_inherit_heads_deprecated_target_name(
+    options_pet, caplog, monkeypatch, tmp_path, target
+):
+    """`inherit_heads` from a checkpoint trained with `non_conservative_forces`."""
+    monkeypatch.chdir(tmp_path)
+    ase.io.write("ethanol.xyz", ase.io.read(DATASET_PATH_ETHANOL, ":10"))
+    # PET v21 model trained before the rename, with a `non_conservative_forces` target
+    checkpoint = (
+        Path(__file__).parents[2]
+        / "src/metatrain/pet/tests/checkpoints"
+        / "model-v21_trainer-v16_non-conservative-forces.ckpt.gz"
+    )
+    with gzip.open(checkpoint, "rb") as input, open("model.ckpt", "wb") as output:
+        shutil.copyfileobj(input, output)
+
+    options_pet["training_set"]["systems"]["read_from"] = "ethanol.xyz"
+    options_pet["training_set"]["targets"]["energy"]["key"] = "energy"
+    options_pet["training_set"]["targets"][target] = OmegaConf.create(
+        {
+            "key": "forces",
+            "quantity": "force",
+            "unit": "eV/A",
+            "sample_kind": "atom",
+            "type": {"cartesian": {"rank": 1}},
+        }
+    )
+    options_pet["architecture"]["training"]["finetune"] = {
+        "method": "full",
+        "read_from": "model.ckpt",
+        "inherit_heads": {target: "non_conservative_forces"},
+    }
+
+    caplog.set_level(logging.INFO)
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        raw_train_model(options_pet)
+
+    message = "instead in the 'inherit_heads' option"
+    assert any(message in str(w.message) for w in record)
+    new_target = target.replace("non_conservative_forces", "non_conservative_force")
+    assert (
+        "Inheriting initial weights for heads and last layers for targets: "
+        f"from ['non_conservative_force'] to ['{new_target}']" in caplog.text
+    )
 
 
 @pytest.mark.parametrize("move_folder", [True, False])
