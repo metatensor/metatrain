@@ -11,7 +11,7 @@ from typing import Dict, List, Literal, Optional, Union, cast
 
 import numpy as np
 import torch
-from omegaconf import DictConfig, OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
 from torch.utils.data import Subset
 
 from metatrain.utils.data import Dataset
@@ -43,6 +43,7 @@ from ..utils.io import (
 from ..utils.logging import WandbHandler, human_readable
 from ..utils.omegaconf import (
     BASE_OPTIONS,
+    _rename_deprecated_target_names,
     check_units,
     expand_dataset_config,
     expand_loss_config,
@@ -539,6 +540,19 @@ def train_model(
             else:
                 test_indices.append(None)
             test_datasets.append(dataset)
+
+    # Options keyed by target name use the same names as the dataset config, so they
+    # get the same renames, as in `loss: {non_conservative_forces: ...}`
+    for section, name in [
+        ("training", "loss"),
+        ("training", "fixed_scaling_weights"),
+        ("training", "atomic_baseline"),
+        ("training", "per_structure_targets"),
+        ("model", "num_ensemble_members"),  # LLPR
+    ]:
+        option = options["architecture"].get(section, {}).get(name)
+        if isinstance(option, (DictConfig, ListConfig)):
+            _rename_deprecated_target_names(option, f"'{name}' option")
 
     # Expand loss options and finalize the hypers
     options = expand_loss_config(options)
