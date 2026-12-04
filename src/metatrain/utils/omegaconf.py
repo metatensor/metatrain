@@ -38,23 +38,27 @@ def _rename_deprecated_target_names(
     :return: ``targets`` without deprecated metatomic names
     """
     names = list(targets)
-    for old, new in DEPRECATED_METATOMIC_TARGET_NAMES.items():
-        if old in names:
-            if new in names:
-                raise ValueError(
-                    f"{section} contains both '{old}' (deprecated) and "
-                    f"'{new}', please remove the deprecated key"
-                )
-            warnings.warn(
-                f"'{old}' target name is deprecated, please update the "
-                f"input YAML to use '{new}' instead in the {section}",
-                DeprecationWarning,
-                stacklevel=3,
+    for old in names:
+        # variants such as `non_conservative_forces/dft` keep their suffix
+        base, slash, variant = old.partition("/")
+        if base not in DEPRECATED_METATOMIC_TARGET_NAMES:
+            continue
+        new = DEPRECATED_METATOMIC_TARGET_NAMES[base] + slash + variant
+        if new in names:
+            raise ValueError(
+                f"{section} contains both '{old}' (deprecated) and "
+                f"'{new}', please remove the deprecated key"
             )
-            if isinstance(targets, ListConfig):
-                targets[names.index(old)] = new
-            else:
-                targets[new] = targets.pop(old)
+        warnings.warn(
+            f"'{old}' target name is deprecated, please update the "
+            f"input YAML to use '{new}' instead in the {section}",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        if isinstance(targets, ListConfig):
+            targets[names.index(old)] = new
+        else:
+            targets[new] = targets.pop(old)
 
     return targets
 
