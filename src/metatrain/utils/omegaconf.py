@@ -24,29 +24,37 @@ DEPRECATED_METATOMIC_TARGET_NAMES = {
 }
 
 
-def _rename_deprecated_target_names(targets: DictConfig) -> DictConfig:
+def _rename_deprecated_target_names(
+    targets: Union[DictConfig, ListConfig], section: str = "target dict"
+) -> Union[DictConfig, ListConfig]:
     """
     Rename plural target names to singular form as they are deprecated in metatomic
     0.1.12 and emit :py:class:`DeprecationWarning`
 
-    :param targets: the targets section of dataset configuration
-    :return: targets dict without deprecated metatomic names
+    :param targets: the targets section of dataset configuration, another option keyed
+        by target name (such as ``loss``), or a list of target names (such as
+        ``per_structure_targets``)
+    :param section: description of ``targets`` used in the messages
+    :return: ``targets`` without deprecated metatomic names
     """
-
+    names = list(targets)
     for old, new in DEPRECATED_METATOMIC_TARGET_NAMES.items():
-        if old in targets:
-            if new in targets:
+        if old in names:
+            if new in names:
                 raise ValueError(
-                    f"target dict contains both '{old}' (deprecated) and "
+                    f"{section} contains both '{old}' (deprecated) and "
                     f"'{new}', please remove the deprecated key"
                 )
             warnings.warn(
                 f"'{old}' target name is deprecated, please update the "
-                f"input YAML to use '{new}' instead",
+                f"input YAML to use '{new}' instead in the {section}",
                 DeprecationWarning,
                 stacklevel=3,
             )
-            targets[new] = targets.pop(old)
+            if isinstance(targets, ListConfig):
+                targets[names.index(old)] = new
+            else:
+                targets[new] = targets.pop(old)
 
     return targets
 

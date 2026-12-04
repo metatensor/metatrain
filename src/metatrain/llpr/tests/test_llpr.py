@@ -10,7 +10,9 @@ import torch
 from ase.md import VelocityVerlet
 from metatomic.torch import ModelEvaluationOptions, ModelOutput, load_atomistic_model
 from metatomic_ase import MetatomicCalculator
+from omegaconf import OmegaConf
 
+from metatrain.cli.train import train_model
 from metatrain.utils.data import DiskDataset
 from metatrain.utils.neighbor_lists import get_system_with_neighbor_lists
 
@@ -114,6 +116,52 @@ def test_llpr_spherical_target(monkeypatch, tmp_path):
             block.values.shape[:-1] + (-1,) + block.values.shape[-1:]
         )
         torch.testing.assert_close(members.mean(dim=-2), block.values)
+
+
+def test_llpr_deprecated_target_name_in_ensembles(monkeypatch, tmp_path):
+    """`num_ensemble_members` gets the target rename of the dataset config."""
+    monkeypatch.chdir(tmp_path)
+    ase.io.write(
+        "ethanol.xyz",
+        ase.io.read(HERE.parents[3] / "tests/resources/ethanol_reduced_100.xyz", ":10"),
+    )
+    targets = {
+        "energy": {"key": "energy", "unit": "eV", "forces": False},
+        "non_conservative_force": {
+            "key": "forces",
+            "quantity": "force",
+            "unit": "eV/A",
+            "sample_kind": "atom",
+            "type": {"cartesian": {"rank": 1}},
+        },
+    }
+    options = OmegaConf.load(HERE / "options-pet.yaml")
+    options["training_set"] = {
+        "systems": {"read_from": "ethanol.xyz", "length_unit": "angstrom"},
+        "targets": targets,
+    }
+    options["architecture"]["training"]["batch_size"] = 5
+    train_model(options, output="model.pt")
+
+    targets["non_conservative_forces"] = targets.pop("non_conservative_force")
+    options = OmegaConf.load(HERE / "options-llpr.yaml")
+    options["training_set"] = {
+        "systems": {"read_from": "ethanol.xyz", "length_unit": "angstrom"},
+        "targets": targets,
+    }
+    options["architecture"]["model"]["num_ensemble_members"] = {
+        "non_conservative_forces": 4
+    }
+    options["architecture"]["training"]["batch_size"] = 1
+    Path("llpr").mkdir()
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        train_model(options, output="model-llpr.pt", checkpoint_dir="llpr")
+    message = "instead in the 'num_ensemble_members' option"
+    assert any(message in str(w.message) for w in record)
+
+    model = load_atomistic_model("model-llpr.pt")
+    assert "mtt::aux::non_conservative_force_ensemble" in model.capabilities().outputs
 
 
 def test_with_old_llpr_checkpoint(monkeypatch, tmp_path):
