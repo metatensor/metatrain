@@ -94,6 +94,10 @@ Fixed
 Added
 #####
 
+- ``NLH`` short-range repulsion (``repulsion: nlh``), based on the Nordlund, Lehtola
+  and Hobler pair potentials, extrapolated up to nobelium. It is switched off about
+  0.4 Å below the shortest distance of each pair of elements in the PET-MAD 2.0
+  training data, so that it leaves all of the training data unchanged.
 - PET can now randomly vary the number of neighbors of the adaptive cutoff during training. (#1356)
 - Extenders as a new concept in metatrain. They can be used to augment the capabilities
   of architectures (#1209).
@@ -126,6 +130,10 @@ Added
 Changed
 #######
 
+- The ``zbl: true/false`` model hyperparameter of PET, SOAP-BPNN, GAP and SPACE was
+  replaced by ``repulsion``, which selects the short-range repulsion: ``zbl``, ``nlh``
+  or ``null`` (the default). Existing checkpoints are upgraded automatically, and
+  options files still using ``zbl`` get an error explaining the replacement.
 - LLPR calibrates one factor for each property of each block of the targets
   (#1286).
 - The last-layer features of MACE and SPACE have the keys and components of their

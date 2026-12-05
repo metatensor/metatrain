@@ -11,7 +11,10 @@ from torch.utils.data import DistributedSampler
 from metatrain.composition import CompositionModel, train_or_load_composition_model
 from metatrain.scaler import Scaler, train_or_load_scaler
 from metatrain.utils.abc import TrainerInterface, common_upgrade_checkpoint
-from metatrain.utils.additive import ZBL, get_remove_additive_transform
+from metatrain.utils.additive import (
+    get_remove_additive_transform,
+    get_repulsion_model,
+)
 from metatrain.utils.architectures import get_default_hypers
 from metatrain.utils.augmentation import O3Augmenter
 from metatrain.utils.data import (
@@ -136,23 +139,10 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
         )
         additive_models = [composition_model]
 
-        # Adds the ZBL repulsion model if requested
-        if model_hypers["zbl"]:
-            zbl_targets = {
-                target_name: target_info
-                for target_name, target_info in dense_dataset_info.targets.items()
-                if ZBL.is_valid_target(target_name, target_info)
-            }
-            additive_models.append(
-                ZBL(
-                    {},
-                    dataset_info=DatasetInfo(
-                        length_unit=dense_dataset_info.length_unit,
-                        atomic_types=dense_dataset_info.atomic_types,
-                        targets=zbl_targets,
-                    ),
-                )
-            )
+        # Adds the short-range repulsion model if requested
+        repulsion = get_repulsion_model(model_hypers["repulsion"], dense_dataset_info)
+        if repulsion is not None:
+            additive_models.append(repulsion)
         additive_models = torch.nn.ModuleList(additive_models)
 
         # Initialize scaler
@@ -231,15 +221,20 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
                 extra_data=dense_dataset_info.extra_data,
             )
 
-        comp_model_info = DatasetInfo(
-            length_unit=dense_dataset_info.length_unit,
-            atomic_types=dense_dataset_info.atomic_types,
-            targets={
-                target_name: target_info
-                for target_name, target_info in dense_dataset_info.targets.items()
-                if model.additive_models[0].is_valid_target(target_name, target_info)
-            },
-        )
+        # each additive model (composition, repulsion, ...) only gets the targets it
+        # supports, e.g. no non-conservative forces for the repulsion models
+        additive_models_info = [
+            DatasetInfo(
+                length_unit=dense_dataset_info.length_unit,
+                atomic_types=dense_dataset_info.atomic_types,
+                targets={
+                    target_name: target_info
+                    for target_name, target_info in dense_dataset_info.targets.items()
+                    if additive_model.is_valid_target(target_name, target_info)
+                },
+            )
+            for additive_model in model.additive_models
+        ]
 
         scaler_info = DatasetInfo(
             length_unit=dense_dataset_info.length_unit,
@@ -255,8 +250,7 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
         model.restart(
             dataset_info,
             core_dataset_info,
-            additive_models_dataset_info=[comp_model_info]
-            + [dense_dataset_info] * (len(model.additive_models) - 1),
+            additive_models_dataset_info=additive_models_info,
             scaler_dataset_info=scaler_info,
             model_hypers=model_hypers,
         )
@@ -369,6 +363,7 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
             device=device,
             batch_size=self.hypers["batch_size"],
             is_distributed=is_distributed,
+            num_workers=self.hypers["num_workers"],
             checkpoint_dir=checkpoint_dir,
         )
 
@@ -397,6 +392,7 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
                 device=device,
                 batch_size=self.hypers["batch_size"],
                 is_distributed=is_distributed,
+                num_workers=self.hypers["num_workers"],
                 fixed_weights=self.hypers["fixed_scaling_weights"],
                 per_structure_targets=self.hypers["per_structure_targets"],
                 checkpoint_dir=checkpoint_dir,

@@ -469,6 +469,20 @@ def model_update_v20_v21(checkpoint: dict) -> None:
         model_hypers["variable_num_neighbors_adaptive"] = None
 
 
+def model_update_v21_v22(checkpoint: dict) -> None:
+    """
+    Update model checkpoint from version 21 to version 22.
+
+    The ``zbl: bool`` hyperparameter was replaced by ``repulsion``, which selects
+    the short-range repulsion model (``"zbl"``, ``"nlh"`` or ``None``).
+
+    :param checkpoint: The checkpoint to update.
+    """
+    model_hypers = checkpoint["model_data"]["model_hypers"]
+    if "zbl" in model_hypers:
+        model_hypers["repulsion"] = "zbl" if model_hypers.pop("zbl") else None
+
+
 ###########################
 # TRAINER #################
 ###########################
