@@ -235,13 +235,16 @@ class IntensiveGap(ExtenderInterface[Hypers]):
         inputs: dict[str, TensorMap],
         selected_atoms: Optional[Labels] = None,
     ) -> dict[str, TensorMap]:
-        requested_outs: list[str] = []
-        for out_name in self.out_targets:
-            if out_name in outputs:
-                requested_outs.append(out_name)
-        if not requested_outs:
+        if len(outputs) == 0:
             # Quick exit if no output of this extender is requested
             return {}
+
+        for out_name in outputs:
+            if out_name not in self.out_targets:
+                raise ValueError(
+                    f"IntensiveGap extender does not support output {out_name}. "
+                    f"Supported outputs are: {list(self.supported_outputs().keys())}"
+                )
 
         device = systems[0].positions.device
 
@@ -254,7 +257,7 @@ class IntensiveGap(ExtenderInterface[Hypers]):
         system_indices = torch.cat(system_indices, dim=0)
 
         return_dict: dict[str, TensorMap] = {}
-        for out_name in requested_outs:
+        for out_name in outputs:
             out_target = self.out_targets[out_name]
             layout = out_target.layout.to(device)
 

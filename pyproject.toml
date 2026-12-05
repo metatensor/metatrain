@@ -101,6 +101,7 @@ lorem = [
 
 # Extras for extenders.
 extender-rename = []
+extender-mean-pooling = []
 extender-global-multipoles = []
 extender-intensive-gap = []
 extender-tensor-basis = [
@@ -223,6 +224,8 @@ filterwarnings = [
     "ignore:`compute_requested_neighbors_from_options` is deprecated and will be removed in a future version:UserWarning",
     # Code from ASE using deprecated NumPy features
     "ignore:Setting the shape on a NumPy array has been deprecated in NumPy 2.5:DeprecationWarning",
+    # Wandb using a deprecated API of the opentelemetry package
+    "ignore:The opentelemetry._logs module is deprecated since version 1.46.0 and will be removed in a future release:DeprecationWarning",
 ]
 addopts = ["-p", "mtt_plugin"]
 pythonpath = "src/metatrain/utils/testing"

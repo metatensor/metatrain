@@ -6,6 +6,7 @@ from metatomic.torch import ModelOutput, System
 
 from metatrain.utils.data import DatasetInfo, TargetInfo
 from metatrain.utils.data.target_info import get_generic_target_info
+from metatrain.utils.extenders.helpers import UnavailableOutputError
 from metatrain.utils.sum_over_atoms import sum_over_atoms
 
 from ..abc import ExtenderInterface
@@ -46,6 +47,12 @@ class GlobalMultipole(ExtenderInterface[Hypers]):
             raise ValueError(
                 "GlobalMultipole extender requires at least one output target"
             )
+        for k in out_names:
+            if k not in dataset_info.targets:
+                raise UnavailableOutputError(
+                    f"GlobalMultipole extender requested output {k} but it is not "
+                    f"present in the dataset info"
+                )
         self.out_targets = {k: dataset_info.targets[k] for k in out_names}
 
         # Get the information for the input targets.
@@ -191,13 +198,16 @@ class GlobalMultipole(ExtenderInterface[Hypers]):
         inputs: dict[str, TensorMap],
         selected_atoms: Optional[Labels] = None,
     ) -> dict[str, TensorMap]:
-        requested_outs: list[str] = []
-        for out_name in self.out_targets:
-            if out_name in outputs:
-                requested_outs.append(out_name)
-        if not requested_outs:
+        if len(outputs) == 0:
             # Quick exit if no output of this extender is requested
             return {}
+
+        for out_name in outputs:
+            if out_name not in self.out_targets:
+                raise ValueError(
+                    f"Global multipoles extender does not support output {out_name}. "
+                    f"Supported outputs are: {list(self.supported_outputs().keys())}"
+                )
 
         device = systems[0].positions.device
 
@@ -239,7 +249,7 @@ class GlobalMultipole(ExtenderInterface[Hypers]):
             )
 
         return_dict: dict[str, TensorMap] = {}
-        for out_name in requested_outs:
+        for out_name in outputs:
             out_target = self.out_targets[out_name]
 
             layout = out_target.layout.to(device)

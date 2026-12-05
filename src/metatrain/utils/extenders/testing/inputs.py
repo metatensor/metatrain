@@ -1,6 +1,8 @@
+import pytest
 from metatomic.torch import ModelOutput
 
 from metatrain.utils.data import DatasetInfo
+from metatrain.utils.extenders.helpers import UnavailableOutputError
 
 from .extender import ExtenderTests
 
@@ -22,6 +24,26 @@ class InputTests(ExtenderTests):
             expected_outputs,
             inputs_in_dataset=False,
         )
+
+    def test_unavailable_output(self, dataset_info: DatasetInfo, targets: dict) -> None:
+
+        input = None
+        output = targets
+
+        output = {k: f"{v}_unavailable" for k, v in output.items()}
+
+        hypers, expected_inputs, expected_outputs = self.build_hypers(
+            input=input, output=output
+        )
+
+        with pytest.raises(UnavailableOutputError):
+            self.check_correctness(
+                hypers,
+                dataset_info,
+                expected_inputs,
+                expected_outputs,
+                inputs_in_dataset=False,
+            )
 
     def test_output_and_specific_input(
         self, dataset_info: DatasetInfo, intermediate: dict, targets: dict

@@ -17,10 +17,38 @@ from metatrain.utils.extenders.helpers import load_extender
 _target_types = [
     "energy",
     "local_energy",
+    "local_energies",
+    "atom_pair_energy",
     "global_dipole",
     "local_multipole",
     "local_dipole_invariant_coeffs",
 ]
+
+
+def get_atom_samples(systems: list[System]) -> Labels:
+    """Get the per atom samples for a tensorblock,
+    given a list of systems.
+
+    :param systems: A list of systems.
+    :return: A Labels object with the atom samples.
+    """
+    device = systems[0].positions.device
+    return Labels(
+        names=["system", "atom"],
+        values=torch.concatenate(
+            [
+                torch.stack(
+                    [
+                        torch.full((len(system),), i, device=device),
+                        torch.arange(len(system), device=device),
+                    ],
+                    dim=1,
+                )
+                for i, system in enumerate(systems)
+            ],
+            dim=0,
+        ),
+    )
 
 
 class ExtenderTests:
@@ -57,6 +85,26 @@ class ExtenderTests:
             "mtt::local_energy",
             dict(
                 sample_kind="atom",
+                unit="eV",
+                quantity="energy",
+                num_subtargets=1,
+                type="scalar",
+            ),
+        )
+        local_energies = get_generic_target_info(
+            "mtt::local_energies",
+            dict(
+                sample_kind="atom",
+                unit="eV",
+                quantity="energy",
+                num_subtargets=2,
+                type="scalar",
+            ),
+        )
+        atom_pair_energy = get_generic_target_info(
+            "mtt::atom_pair_energy",
+            dict(
+                sample_kind="atom_pair",
                 unit="eV",
                 quantity="energy",
                 num_subtargets=1,
@@ -114,6 +162,8 @@ class ExtenderTests:
                 "mtt::energy": global_energy,
                 "mtt::local_energy": local_energy,
                 "mtt::local_energy_1": local_energy,
+                "mtt::local_energies": local_energies,
+                "mtt::atom_pair_energy": atom_pair_energy,
                 "mtt::global_dipole": global_dipole,
                 "mtt::local_multipole": local_multipole,
                 "mtt::local_dipole_invariant_coeffs": local_dipole_coeffs,
@@ -122,6 +172,8 @@ class ExtenderTests:
                 "mtt::extra_energy": global_energy,
                 "mtt::extra_local_energy": local_energy,
                 "mtt::extra_local_energy_1": local_energy,
+                "mtt::extra_local_energies": local_energies,
+                "mtt::extra_atom_pair_energy": atom_pair_energy,
                 "mtt::extra_global_dipole": global_dipole,
                 "mtt::extra_local_multipole": local_multipole,
                 "mtt::extra_local_dipole_invariant_coeffs": local_dipole_coeffs,
@@ -141,24 +193,36 @@ class ExtenderTests:
         return {t: f"mtt::intermediate::{t}" for t in _target_types}
 
     def get_random(
-        self, dataset_info: DatasetInfo, requested: list[str]
+        self,
+        dataset_info: DatasetInfo,
+        requested: list[str],
+        n_systems: int = 1,
     ) -> tuple[list[System], dict[str, TensorMap]]:
         """Get random values for targets in the dataset info.
 
         :param dataset_info: The dataset info to use.
         :param requested: The requested random tensormaps.
+        :param n_systems: The number of systems to generate.
         :return: A tuple of a list of systems and a dictionary
           of random tensormaps.
         """
         return_dict = {}
         all_target_infos = {**dataset_info.targets, **dataset_info.extra_data}
 
-        system = System(
-            positions=torch.zeros((1, 3)),
-            types=torch.tensor([1]),
-            cell=torch.eye(3),
-            pbc=torch.tensor([True, True, True]),
-        )
+        systems = []
+        for i in range(n_systems):
+            system = System(
+                positions=torch.tensor(
+                    [
+                        [0.0, 0.0, 0.0],
+                        [1.0 + 0.02 * i, 0.0, 0.0],
+                    ]
+                ),
+                types=torch.tensor([1, 1]),
+                cell=torch.eye(3) * 2,
+                pbc=torch.tensor([True, True, True]),
+            )
+            systems.append(system)
 
         for name in requested:
             target = all_target_infos[name]
@@ -169,13 +233,12 @@ class ExtenderTests:
                     blocks=[
                         TensorBlock(
                             values=torch.rand(
-                                (1, *block.values.shape[1:]),
+                                (n_systems, *block.values.shape[1:]),
                                 dtype=block.values.dtype,
                                 device=block.values.device,
                             ),
-                            samples=Labels(
-                                names=["system"],
-                                values=torch.tensor([[0]], device=block.values.device),
+                            samples=Labels.range("system", n_systems).to(
+                                device=block.values.device
                             ),
                             components=block.components,
                             properties=block.properties,
@@ -184,21 +247,17 @@ class ExtenderTests:
                     ],
                 )
             elif target.sample_kind == "atom":
+                n_atoms = sum(len(system) for system in systems)
                 tmap = TensorMap(
                     keys=target.layout.keys,
                     blocks=[
                         TensorBlock(
                             values=torch.rand(
-                                (1, *block.values.shape[1:]),
+                                (n_atoms, *block.values.shape[1:]),
                                 dtype=block.values.dtype,
                                 device=block.values.device,
                             ),
-                            samples=Labels(
-                                names=["system", "atom"],
-                                values=torch.tensor(
-                                    [[0, 0]], device=block.values.device
-                                ),
-                            ),
+                            samples=get_atom_samples(systems),
                             components=block.components,
                             properties=block.properties,
                         )
@@ -208,4 +267,4 @@ class ExtenderTests:
 
             return_dict[name] = tmap
 
-        return [system], return_dict
+        return systems, return_dict
