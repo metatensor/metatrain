@@ -152,6 +152,12 @@ class MeanPooling(ExtenderInterface[Hypers]):
         inputs: dict[str, TensorMap],
         selected_atoms: Optional[Labels] = None,
     ) -> dict[str, TensorMap]:
+        for output_name in outputs:
+            if output_name not in self.input_by_output:
+                raise ValueError(
+                    f"This extender does not support output '{output_name}'"
+                )
+
         result: dict[str, TensorMap] = {}
         for output_name, input_name in self.input_by_output.items():
             if output_name not in outputs:
@@ -198,6 +204,7 @@ class MeanPooling(ExtenderInterface[Hypers]):
                     )
                 pooled = TensorMap(pooled.keys, [output_block])
             result[output_name] = pooled
+
         return result
 
     def get_checkpoint(self, best_state_dict: Optional[dict[str, Any]] = None) -> dict:

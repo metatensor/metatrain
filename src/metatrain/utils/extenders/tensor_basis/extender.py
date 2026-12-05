@@ -8,6 +8,7 @@ from metatrain.soap_bpnn.documentation import SOAPConfig
 from metatrain.soap_bpnn.modules.tensor_basis import TensorBasis as TensorBasisModule
 from metatrain.utils.data import DatasetInfo, TargetInfo
 from metatrain.utils.data.target_info import get_generic_target_info
+from metatrain.utils.extenders.helpers import UnavailableOutputError
 from metatrain.utils.hypers import init_with_defaults
 from metatrain.utils.sum_over_atoms import sum_over_atoms
 
@@ -105,6 +106,12 @@ class TensorBasis(ExtenderInterface[Hypers]):
             outputs = [outputs]
         if outputs is None:
             raise ValueError("TensorBasis extender requires at least one output target")
+        for k in outputs:
+            if k not in dataset_info.targets:
+                raise UnavailableOutputError(
+                    f"TensorBasis extender requested output {k} but it is not "
+                    f"present in the dataset info"
+                )
         self.out_targets = {name: dataset_info.targets[name] for name in outputs}
 
         # Names for the inputs that we will request from the model
@@ -257,13 +264,17 @@ class TensorBasis(ExtenderInterface[Hypers]):
     ) -> dict[str, TensorMap]:
         if selected_atoms is not None:
             raise ValueError("TensorBasis extender does not support selected_atoms. ")
-        requested_outs: list[str] = []
-        for out_name in self.out_targets:
-            if out_name in outputs:
-                requested_outs.append(out_name)
-        if not requested_outs:
+
+        if len(outputs) == 0:
             # Quick exit if no output of this extender is requested
             return {}
+
+        for out_name in outputs:
+            if out_name not in self.out_targets:
+                raise ValueError(
+                    f"Global multipoles extender does not support output {out_name}. "
+                    f"Supported outputs are: {list(self.supported_outputs().keys())}"
+                )
 
         device = systems[0].positions.device
 
@@ -313,7 +324,7 @@ class TensorBasis(ExtenderInterface[Hypers]):
 
         return_dict: dict[str, TensorMap] = {}
         for target_name, basis_calculators in self.basis_calculators.items():
-            if target_name in requested_outs:
+            if target_name in outputs:
                 target_info = self.out_targets[target_name].to(device)
                 input_name = self._out_to_input_name[target_name]
                 target_invariant_coefficients = inputs[input_name].block().values

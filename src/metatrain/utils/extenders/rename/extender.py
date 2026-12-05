@@ -4,6 +4,7 @@ from metatensor.torch import Labels, TensorMap
 from metatomic.torch import ModelOutput, System
 
 from metatrain.utils.data import DatasetInfo, TargetInfo
+from metatrain.utils.extenders.helpers import UnavailableOutputError
 
 from ..abc import ExtenderInterface
 from .documentation import Hypers
@@ -66,7 +67,7 @@ class Rename(ExtenderInterface[Hypers]):
                 else:
                     target = all_targets[in_name]
             elif out_name not in all_targets and in_name not in all_targets:
-                raise ValueError(
+                raise UnavailableOutputError(
                     f"Rename extender expects the output '{out_name}' or the input "
                     f"'{in_name}' to be present in the dataset targets, but neither "
                     f"was found."
@@ -118,6 +119,17 @@ class Rename(ExtenderInterface[Hypers]):
         inputs: dict[str, TensorMap],
         selected_atoms: Optional[Labels] = None,
     ) -> dict[str, TensorMap]:
+        if len(outputs) == 0:
+            # Quick exit if no output of this extender is requested
+            return {}
+
+        for out_name in outputs:
+            if out_name not in self.out_targets:
+                raise ValueError(
+                    f"Rename extender does not support output {out_name}. "
+                    f"Supported outputs are: {list(self.supported_outputs().keys())}"
+                )
+
         return_dict: dict[str, TensorMap] = {}
         for in_name, out_name in zip(
             self._input_target_infos, self.out_targets, strict=True
