@@ -185,7 +185,7 @@ def concatenate_structures(
 
 
 class SoapBpnn(ModelInterface[ModelHypers]):
-    __checkpoint_version__ = 11
+    __checkpoint_version__ = 12
     __supported_devices__ = ["cuda", "cpu"]
     __supported_dtypes__ = [torch.float32, torch.float64]
     __default_metadata__ = ModelMetadata(
@@ -231,10 +231,12 @@ class SoapBpnn(ModelInterface[ModelHypers]):
             species_to_species_index = torch.empty(
                 max(self.atomic_types) + 1, dtype=torch.long
             )
-            species_to_species_index[self.atomic_types] = torch.arange(
+            species_to_species_index[torch.tensor(self.atomic_types)] = torch.arange(
                 len(self.atomic_types)
             )
-            self.register_buffer("species_to_species_index", species_to_species_index)
+            self.register_buffer(
+                "species_to_species_index", species_to_species_index, persistent=False
+            )
         else:
             self.species_to_species_index = torch.zeros(1)  # for torchscript
 

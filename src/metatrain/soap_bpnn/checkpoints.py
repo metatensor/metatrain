@@ -318,6 +318,20 @@ def model_update_v10_v11(checkpoint: dict) -> None:
             state_dict[f"{prefix}_extra_state"] = {}
 
 
+def model_update_v11_v12(checkpoint: dict) -> None:
+    """
+    Update model checkpoint from version 11 to version 12.
+
+    Drop the ``species_to_species_index`` buffer.
+
+    :param checkpoint: The checkpoint to update.
+    """
+    for key in ["model_state_dict", "best_model_state_dict"]:
+        if (state_dict := checkpoint.get(key)) is None:
+            continue
+        state_dict.pop("species_to_species_index", None)
+
+
 ###########################
 # TRAINER #################
 ###########################

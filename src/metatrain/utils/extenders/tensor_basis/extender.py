@@ -78,7 +78,7 @@ class TensorBasis(ExtenderInterface[Hypers]):
         target quantities and atomic types.
     """
 
-    __checkpoint_version__ = 1
+    __checkpoint_version__ = 2
 
     def __init__(self, hypers: Hypers, dataset_info: DatasetInfo):
         super().__init__(hypers, dataset_info)
@@ -95,10 +95,12 @@ class TensorBasis(ExtenderInterface[Hypers]):
         species_to_species_index = torch.empty(
             max(dataset_info.atomic_types) + 1, dtype=torch.long
         )
-        species_to_species_index[dataset_info.atomic_types] = torch.arange(
-            len(dataset_info.atomic_types)
+        species_to_species_index[torch.tensor(dataset_info.atomic_types)] = (
+            torch.arange(len(dataset_info.atomic_types))
         )
-        self.register_buffer("species_to_species_index", species_to_species_index)
+        self.register_buffer(
+            "species_to_species_index", species_to_species_index, persistent=False
+        )
 
         # Get the information about the output targets from the dataset info
         outputs = hypers["outputs"]
