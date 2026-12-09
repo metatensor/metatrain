@@ -1,3 +1,4 @@
+import sphericart.torch  # noqa: F401 (registers the TorchScript ops used by spex)
 import torch
 from metatensor.torch import Labels, TensorBlock, TensorMap
 from metatensor.torch.learn import nn

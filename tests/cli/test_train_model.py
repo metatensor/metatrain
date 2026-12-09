@@ -1225,6 +1225,9 @@ def test_train_generic_target(monkeypatch, tmp_path):
     }
     options["training_set"]["targets"]["energy"]["sample_kind"] = "atom"
     options["training_set"]["targets"]["energy"]["key"] = "forces"
+    options["architecture"]["training"]["extenders"] = {
+        "tensor_basis": {"outputs": "energy"}
+    }
 
     train_model(options)
 

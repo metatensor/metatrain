@@ -5,6 +5,9 @@ architecture:
   training:
     batch_size: 1
     num_epochs: 1
+    extenders:
+      tensor_basis:
+        outputs: mtt::electron_density_basis
   model:
     soap:
       max_radial: 1

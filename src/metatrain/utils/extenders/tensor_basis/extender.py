@@ -1,18 +1,16 @@
-from typing import Any, List, Optional
+from typing import Any, Dict, List, Optional
 
 import torch
 from metatensor.torch import Labels, TensorBlock, TensorMap
 from metatomic.torch import ModelOutput, NeighborListOptions, System
 
-from metatrain.soap_bpnn.documentation import SOAPConfig
-from metatrain.soap_bpnn.modules.tensor_basis import TensorBasis as TensorBasisModule
 from metatrain.utils.data import DatasetInfo, TargetInfo
 from metatrain.utils.data.target_info import get_generic_target_info
 from metatrain.utils.extenders.helpers import UnavailableOutputError
-from metatrain.utils.hypers import init_with_defaults
 from metatrain.utils.sum_over_atoms import sum_over_atoms
 
 from ..abc import ExtenderInterface
+from .basis import ClebschGordanReal, SphericalTensorBasis
 from .documentation import Hypers
 
 
@@ -71,7 +69,8 @@ def concatenate_structures(
 
 class TensorBasis(ExtenderInterface[Hypers]):
     """
-    Provides a tensor basis in which to predict spherical tensor targets.
+    Provides a tensor basis in which to predict spherical and Cartesian tensor
+    targets.
 
     :param hypers: A dictionary with the extender's hyper-parameters.
     :param dataset_info: Information containing details about the dataset, such as
@@ -79,6 +78,8 @@ class TensorBasis(ExtenderInterface[Hypers]):
     """
 
     __checkpoint_version__ = 2
+
+    _cartesian_rank: Dict[str, int]
 
     def __init__(self, hypers: Hypers, dataset_info: DatasetInfo):
         super().__init__(hypers, dataset_info)
@@ -141,54 +142,82 @@ class TensorBasis(ExtenderInterface[Hypers]):
 
         # Build the basis calculators for each target,
         # and the output that we have to request from the model
-        soap_hypers = hypers.get("soap", init_with_defaults(SOAPConfig))
+        soap_hypers = hypers["soap"]
+        add_lambda_basis = hypers["add_lambda_basis"]
         self.basis_calculators = torch.nn.ModuleDict({})
         self._input_target_infos = {}
+        self._cartesian_rank = {}
+        self._num_properties: Dict[str, List[int]] = {}
         for input_name, target_name in zip(
             self._input_names, self.out_targets, strict=True
         ):
             target = self.out_targets[target_name]
-            # Get one basis calculator for each block of the target, since each block
-            # has different o3_lambda and o3_sigma values.
+            # Cartesian targets are predicted as their spherical components and
+            # converted back in the forward pass.
+            if target.is_spherical:
+                irreps = [
+                    (int(key["o3_lambda"]), int(key["o3_sigma"]))
+                    for key in target.layout.keys
+                ]
+                num_properties = [len(b.properties) for b in target.layout.blocks()]
+            elif target.is_cartesian:
+                rank = len(target.layout.block().components)
+                if rank == 1:
+                    irreps = [(1, 1)]
+                elif rank == 2:
+                    irreps = [(0, 1), (1, -1), (2, 1)]
+                else:
+                    raise ValueError(
+                        "TensorBasis extender does not support Cartesian tensors "
+                        f"with rank > 2, but '{target_name}' has rank {rank}."
+                    )
+                self._cartesian_rank[target_name] = rank
+                num_properties = [len(target.layout.block().properties)] * len(irreps)
+            else:
+                raise ValueError(
+                    "TensorBasis extender only supports spherical and Cartesian "
+                    f"targets, but '{target_name}' is neither."
+                )
+            self._num_properties[target_name] = num_properties
+
+            # Get one basis calculator for each irrep of the target.
             self.basis_calculators[target_name] = torch.nn.ModuleList(
                 [
-                    TensorBasisModule(
+                    SphericalTensorBasis(
                         dataset_info.atomic_types,
                         soap_hypers,
-                        o3_lambda=key["o3_lambda"],
-                        o3_sigma=key["o3_sigma"],
-                        add_lambda_basis=True,
-                        legacy=False,
+                        o3_lambda=o3_lambda,
+                        o3_sigma=o3_sigma,
+                        add_lambda_basis=add_lambda_basis,
                     )
-                    for key in target.layout.keys
+                    for o3_lambda, o3_sigma in irreps
                 ]
             )
 
-            has_lambda_basis = [
-                module.add_lambda_basis
-                for module in self.basis_calculators[target_name]
-            ]
             # Build the input that we will request from the model.
             # We will ask for invariant coefficients. For each block we ask for
-            # 2l+1 coefficients for each property, since the basis will have
-            # 2l+1 tensors.
+            # 2l+1 coefficients for each property (twice as many with the lambda
+            # basis), since the basis will have that many tensors.
             # We ask for all the coefficients in a single block, we will untangle
             # them in the forward pass.
-            num_properties = sum(
-                block.values.shape[1]
-                * block.values.shape[2]
-                * (2 if has_lambda_basis[i] else 1)
-                for i, block in enumerate(target.layout.blocks())
+            num_coefficients = sum(
+                (2 * o3_lambda + 1)
+                * n_properties
+                * (2 if module.add_lambda_basis else 1)
+                for (o3_lambda, _), n_properties, module in zip(
+                    irreps,
+                    num_properties,
+                    self.basis_calculators[target_name],
+                    strict=True,
+                )
             )
             input_target_info = get_generic_target_info(
-                input_name,
+                "tensor_basis_coefficients",
                 {
                     "quantity": "_",
                     "unit": "",
-                    "type": {
-                        "spherical": {"irreps": [{"o3_lambda": 0, "o3_sigma": 1}]}
-                    },
-                    "num_subtargets": num_properties,
+                    "type": "scalar",
+                    "num_subtargets": num_coefficients,
                     "sample_kind": "atom",
                 },
             )
@@ -219,6 +248,21 @@ class TensorBasis(ExtenderInterface[Hypers]):
                 self._input_target_infos[input_name] = target_info
             else:
                 self._input_target_infos[input_name] = input_target_info
+
+        # Spherical (l=0,1,2) to rank-2 Cartesian conversion matrix W[i,j,M], with
+        # the convention m=-1→y, m=0→z, m=1→x.
+        U = torch.tensor(
+            [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=torch.float64
+        )
+        cg = ClebschGordanReal()
+        sph_to_cart_rank2 = torch.cat(
+            [
+                torch.einsum("im,jn,mnp->ijp", U, U, cg.get((1, 1, L)).to(U.dtype))
+                for L in [0, 1, 2]
+            ],
+            dim=2,
+        )
+        self.register_buffer("sph_to_cart_rank2", sph_to_cart_rank2, persistent=False)
 
     def requested_extender_inputs(
         self, outputs: Optional[dict[str, ModelOutput]] = None
@@ -274,7 +318,7 @@ class TensorBasis(ExtenderInterface[Hypers]):
         for out_name in outputs:
             if out_name not in self.out_targets:
                 raise ValueError(
-                    f"Global multipoles extender does not support output {out_name}. "
+                    f"TensorBasis extender does not support output {out_name}. "
                     f"Supported outputs are: {list(self.supported_outputs().keys())}"
                 )
 
@@ -324,67 +368,75 @@ class TensorBasis(ExtenderInterface[Hypers]):
         #   Build the values for each target
         # ------------------------------------
 
+        samples = Labels(names=["system", "atom"], values=sample_values)
         return_dict: dict[str, TensorMap] = {}
         for target_name, basis_calculators in self.basis_calculators.items():
             if target_name in outputs:
                 target_info = self.out_targets[target_name].to(device)
                 input_name = self._out_to_input_name[target_name]
                 target_invariant_coefficients = inputs[input_name].block().values
+                num_properties = self._num_properties[target_name]
 
                 offset = 0
-                blocks: list[TensorBlock] = []
+                values: list[torch.Tensor] = []
                 for i, basis_calculator in enumerate(basis_calculators):
-                    layout_block = target_info.layout.block(i)
-
-                    # Get shapes of the invariant coefficients to retrieve
-                    # for this block.
-                    n_properties = layout_block.properties.values.shape[0]
-                    n_basis = layout_block.values.shape[1] * (
-                        2 if basis_calculator.add_lambda_basis else 1
-                    )
-                    count = n_properties * n_basis
-
-                    # Get those invariant coefficients
-                    invariant_coefficients = target_invariant_coefficients[
-                        :, 0, offset : offset + count
-                    ].reshape(-1, n_properties, n_basis)
-                    # Update counter for the next block
-                    offset += count
-
-                    # Now get the tensor basis.
                     tensor_basis = basis_calculator(
-                        interatomic_vectors,
-                        centers,
-                        neighbors,
-                        species,
-                        sample_values,
-                        selected_atoms=None,
+                        interatomic_vectors, centers, neighbors, species
                     )
+
+                    # Get the invariant coefficients for this block
+                    n_properties = num_properties[i]
+                    n_basis = tensor_basis.shape[2]
+                    count = n_properties * n_basis
+                    invariant_coefficients = target_invariant_coefficients[
+                        :, offset : offset + count
+                    ].reshape(-1, n_properties, n_basis)
+                    offset += count
 
                     # Multiply the invariant coefficients by the tensor basis
                     # to get the final values for each atom.
-                    atomic_property_tensor = torch.einsum(
-                        "spb, scb -> scp",
-                        invariant_coefficients,
-                        tensor_basis,
-                    )
-
-                    # Build the tensor block.
-                    blocks.append(
-                        TensorBlock(
-                            values=atomic_property_tensor,
-                            samples=Labels(
-                                names=["system", "atom"], values=sample_values
-                            ),
-                            components=layout_block.components,
-                            properties=layout_block.properties,
+                    values.append(
+                        torch.einsum(
+                            "spb, scb -> scp", invariant_coefficients, tensor_basis
                         )
                     )
 
-                tmap = TensorMap(
-                    keys=target_info.layout.keys,
-                    blocks=blocks,
-                )
+                if target_name in self._cartesian_rank:
+                    if self._cartesian_rank[target_name] == 1:
+                        # (y, z, x) -> (x, y, z)
+                        cartesian = values[0].roll(1, 1)
+                    else:
+                        # [atom, 1+3+5, property] -> [atom, 3, 3, property]
+                        cartesian = torch.einsum(
+                            "ijM,nMp->nijp",
+                            self.sph_to_cart_rank2,
+                            torch.cat(values, dim=1),
+                        )
+                        if target_name.split("/")[0] == "non_conservative_stress":
+                            cartesian = _process_non_conservative_stress(
+                                cartesian, systems, system_indices
+                            )
+                    layout_block = target_info.layout.block()
+                    blocks = [
+                        TensorBlock(
+                            values=cartesian,
+                            samples=samples,
+                            components=layout_block.components,
+                            properties=layout_block.properties,
+                        )
+                    ]
+                else:
+                    blocks = [
+                        TensorBlock(
+                            values=values[i],
+                            samples=samples,
+                            components=layout_block.components,
+                            properties=layout_block.properties,
+                        )
+                        for i, layout_block in enumerate(target_info.layout.blocks())
+                    ]
+
+                tmap = TensorMap(keys=target_info.layout.keys, blocks=blocks)
 
                 if target_info.sample_kind == "system":
                     tmap = sum_over_atoms(tmap)
@@ -446,7 +498,6 @@ def _check_compatible_target_infos(
     """
 
     assert target_info1.sample_kind == target_info2.sample_kind
-    assert target_info1.is_spherical == target_info2.is_spherical
 
     layout1 = target_info1.layout
     layout2 = target_info2.layout
@@ -462,4 +513,25 @@ def _check_compatible_target_infos(
         )
         assert block1.components == block2.components
 
-        assert block1.properties == block2.properties
+        assert len(block1.properties) == len(block2.properties)
+
+
+def _process_non_conservative_stress(
+    values: torch.Tensor,
+    systems: list[System],
+    system_indices: torch.Tensor,
+) -> torch.Tensor:
+    """
+    Symmetrize and normalize by cell volume a rank-2 Cartesian tensor
+    representing non-conservative stress.
+
+    :param values: Per-atom values, shape ``[n_atoms, 3, 3, n_props]``.
+    :param systems: List of systems (to extract cell volumes).
+    :param system_indices: Tensor mapping each atom to its system index ``[n_atoms]``.
+    :return: Processed values with the same shape.
+    """
+    volumes = torch.stack([torch.abs(torch.det(system.cell)) for system in systems])
+    # Zero volume → inf (non-periodic directions have zero cell vectors)
+    volumes[volumes == 0.0] = torch.inf
+    values = values / volumes[system_indices].reshape(-1, 1, 1, 1)
+    return (values + values.transpose(1, 2)) / 2.0

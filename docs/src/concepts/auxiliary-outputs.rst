@@ -90,8 +90,6 @@ Last-layer features are supported by the following architectures:
 | :ref:`arch-pet` | :ref:`arch-soap_bpnn` | :ref:`arch-mace` | :ref:`arch-space` | :ref:`arch-flashmd` |
 +-----------------+-----------------------+------------------+-------------------+---------------------+
 
-SOAP-BPNN only provides them for scalar targets.
-
 .. _mtt-aux-target-uncertainty:
 
 ``mtt::aux::{target}_uncertainty``

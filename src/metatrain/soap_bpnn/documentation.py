@@ -103,21 +103,16 @@ class ModelHypers(TypedDict):
     soap: SOAPConfig = init_with_defaults(SOAPConfig)
     """Configuration of the SOAP descriptors."""
 
-    legacy: bool = True
+    legacy: bool = False
     """If true, uses the legacy implementation without chemical embedding and with one
     MLP head per atomic species."""
 
     bpnn: BPNNConfig = init_with_defaults(BPNNConfig)
     """Configuration of the neural network architecture."""
 
-    add_lambda_basis: bool = True
-    """This boolean parameter controls whether or not to add a spherical
-    expansion term of the same angular order as the targets, when they are
-    tensorial."""
-
     heads: dict[str, Literal["mlp", "linear"]] = {}
     """The type of head (“linear” or “mlp”) to use for each target
-    (e.g. heads: {"energy": "linear", "mtt::dipole": "mlp"}). All omitted
+    (e.g. heads: {"energy": "linear", "mtt::band_gap": "mlp"}). All omitted
     targets will use a MLP (multi-layer perceptron) head. MLP heads consists
     of one hidden layer with as many neurons as the
     SOAP-BPNN (see ``BPNNConfig.num_neurons_per_layer``)."""

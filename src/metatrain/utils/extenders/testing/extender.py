@@ -145,13 +145,7 @@ class ExtenderTests:
                 unit="",
                 quantity="",
                 num_subtargets=3,
-                type=dict(
-                    spherical=dict(
-                        irreps=[
-                            {"o3_lambda": 0, "o3_sigma": 1},
-                        ]
-                    )
-                ),
+                type="scalar",
             ),
         )
 
