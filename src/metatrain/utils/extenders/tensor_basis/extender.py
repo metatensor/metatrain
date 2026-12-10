@@ -422,7 +422,14 @@ class TensorBasis(ExtenderInterface[Hypers]):
             # Load the best model state dict if available
             model_state_dict = checkpoint.get("best_model_state_dict", model_state_dict)
 
-        extender.load_state_dict(model_state_dict)
+        # Move the extender to the dtype of the checkpoint before loading the state
+        # dict, otherwise the weights would be cast to the default dtype
+        dtype = next(
+            value.dtype
+            for value in model_state_dict.values()
+            if isinstance(value, torch.Tensor) and value.is_floating_point()
+        )
+        extender.to(dtype).load_state_dict(model_state_dict)
         return extender
 
 

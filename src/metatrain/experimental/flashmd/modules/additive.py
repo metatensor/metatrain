@@ -251,7 +251,11 @@ class PositionAdditive(ModelInterface):
             hypers=checkpoint["model_data"]["hypers"],
             dataset_info=checkpoint["model_data"]["dataset_info"],
         )
-        model.load_state_dict(checkpoint["model_state_dict"])
+        # Move the model to the dtype of the checkpoint before loading the state dict,
+        # otherwise the buffers would be cast to the default dtype
+        model_state_dict = checkpoint["model_state_dict"]
+        dtype = model_state_dict["_mts_helper"].dtype
+        model.to(dtype).load_state_dict(model_state_dict)
         return model
 
     @classmethod

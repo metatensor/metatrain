@@ -236,3 +236,14 @@ class TestTraining(TrainingTests, DPA3Tests):
 
 class TestCheckpoints(CheckpointTests, DPA3Tests):
     incompatible_trainer_checkpoints: list[str] = []
+
+    @pytest.mark.parametrize("context", ["finetune", "restart", "export"])
+    def test_checkpoint_keeps_dtype(self, context, dtype, model_trainer):
+        model, _ = model_trainer
+        if dtype != next(model.core.model.parameters()).dtype:
+            # deepmd-kit sets its internal precision at construction time from the
+            # `precision` hypers, and `.to(dtype)` does not update it, so DPA3 can
+            # not be moved to a different dtype after construction.
+            pytest.skip("DPA3 dtype is fixed by the `precision` hypers")
+
+        super().test_checkpoint_keeps_dtype(context, dtype, model_trainer)
