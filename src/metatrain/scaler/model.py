@@ -410,7 +410,10 @@ class Scaler(ModelInterface[ModelHypers]):
             dataset_info=model_data["dataset_info"],
         )
 
-        model.load_state_dict(model_state_dict)
+        # Move the model to the dtype of the checkpoint before loading the state dict,
+        # otherwise the buffers would be cast to the default dtype
+        dtype = model_state_dict["dummy_buffer"].dtype
+        model.to(dtype).load_state_dict(model_state_dict)
 
         model.training_additive_models = checkpoint["training_additive_models"]
 

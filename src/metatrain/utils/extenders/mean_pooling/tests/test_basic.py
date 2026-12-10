@@ -8,6 +8,7 @@ from metatrain.utils.extenders.helpers import (
     get_default_hypers,
     setup_extenders,
 )
+from metatrain.utils.extenders.testing.checkpoints import CheckpointTests
 from metatrain.utils.extenders.testing.extender import ExtenderTests
 from metatrain.utils.extenders.testing.inputs import InputTests
 from metatrain.utils.extenders.testing.output import OutputTests
@@ -142,3 +143,6 @@ class TestOutputs(OutputTests, MeanPoolingTests):
             == dataset_info.targets[output_name].layout.block().properties
         )
         torch.testing.assert_close(result.values, torch.tensor(expected_values))
+
+
+class TestCheckpoints(CheckpointTests, MeanPoolingTests): ...

@@ -87,3 +87,10 @@ class TestCheckpoints(CheckpointTests, LLPRTests):
             )
 
         return model, trainer
+
+    @pytest.mark.parametrize("context", ["restart", "export"])
+    def test_checkpoint_keeps_dtype(self, context, dtype, model_trainer):
+        """Override parent test: loading an LLPR checkpoint with
+        ``context="finetune"`` returns the wrapped model instead of the LLPR model,
+        so the parameters can not be compared."""
+        super().test_checkpoint_keeps_dtype(context, dtype, model_trainer)

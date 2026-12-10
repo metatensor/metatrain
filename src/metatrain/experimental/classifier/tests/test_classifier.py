@@ -121,6 +121,11 @@ class TestCheckpoints(CheckpointTests, ClassifierTests):
         with pytest.raises(NotImplementedError):
             model_from_checkpoint(checkpoint, context)
 
+    @pytest.mark.parametrize("context", ["export"])
+    def test_checkpoint_keeps_dtype(self, context, dtype, model_trainer):
+        """Override parent test: Classifier only supports the export context."""
+        super().test_checkpoint_keeps_dtype(context, dtype, model_trainer)
+
     def test_get_checkpoint_export(self, model_trainer, caplog):
         """Test that checkpoints can be loaded in export context."""
         import logging

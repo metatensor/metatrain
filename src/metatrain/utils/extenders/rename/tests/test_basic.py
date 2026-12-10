@@ -1,6 +1,7 @@
 import pytest
 
 from metatrain.utils.extenders.helpers import get_default_hypers
+from metatrain.utils.extenders.testing.checkpoints import CheckpointTests
 from metatrain.utils.extenders.testing.extender import ExtenderTests
 from metatrain.utils.extenders.testing.inputs import InputTests
 from metatrain.utils.extenders.testing.output import OutputTests
@@ -47,3 +48,6 @@ class TestInputs(InputTests, RenameTests): ...
 
 
 class TestOutputs(OutputTests, RenameTests): ...
+
+
+class TestCheckpoints(CheckpointTests, RenameTests): ...

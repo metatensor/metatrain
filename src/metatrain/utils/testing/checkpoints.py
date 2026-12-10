@@ -263,6 +263,50 @@ class CheckpointTests(ArchitectureTests):
         else:
             assert "Using best model from epoch None" in caplog.text
 
+    @pytest.mark.parametrize("context", ["finetune", "restart", "export"])
+    def test_checkpoint_keeps_dtype(
+        self,
+        context: Literal["finetune", "restart", "export"],
+        dtype: torch.dtype,
+        model_trainer: tuple[ModelInterface, TrainerInterface],
+    ) -> None:
+        """
+        Test that loading a checkpoint gives back a model with the same dtype for all
+        its floating point parameters and buffers, including the ones of the additive
+        models and scaler.
+
+        This test can fail if some sub-module is re-created with the default dtype when
+        loading the checkpoint, and the values in the checkpoint are then copied into it
+        (casting them to the default dtype).
+
+        :param context: The context in which to load the generated checkpoint.
+        :param dtype: The dtype to convert the model to before saving it.
+        :param model_trainer: Model and trainer to be used for the test.
+        """
+        model, _ = model_trainer
+        if dtype not in model.core.__supported_dtypes__:
+            pytest.skip(f"{dtype} is not supported by this architecture")
+
+        model = model.to(dtype)
+        loaded = model_from_checkpoint(model.get_checkpoint(), context)
+
+        expected = {
+            name: tensor.dtype
+            for name, tensor in [*model.named_parameters(), *model.named_buffers()]
+            if tensor.is_floating_point()
+        }
+        actual = {
+            name: tensor.dtype
+            for name, tensor in [*loaded.named_parameters(), *loaded.named_buffers()]
+            if tensor.is_floating_point()
+        }
+        mismatches = {
+            name: f"expected {expected[name]}, got {actual.get(name)}"
+            for name in expected
+            if actual.get(name) != expected[name]
+        }
+        assert len(mismatches) == 0, f"dtype changed after loading: {mismatches}"
+
     @pytest.mark.parametrize("cls_type", ["model", "trainer"])
     def test_failed_checkpoint_upgrade(
         self, cls_type: Literal["model", "trainer"]
