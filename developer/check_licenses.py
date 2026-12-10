@@ -6,6 +6,7 @@ BSD-3-Clause.
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
@@ -30,8 +31,6 @@ def main() -> int:
     if sys.version_info < (3, 12):
         print("Skipping license check: licensecheck requires Python >= 3.12")
         return 0
-
-    import tomllib
 
     with open(ROOT / "pyproject.toml", "rb") as fd:
         extras = tomllib.load(fd)["project"]["optional-dependencies"]

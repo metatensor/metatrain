@@ -135,6 +135,7 @@ Changed
 - ``mtt::aux::mace_features`` has one block for each irrep, with repeated irreps
   along the ``i_irrep`` property (#1317).
 - SOAP-BPNN uses the non-legacy implementation (``legacy: false``) by default.
+- We now require Python >= 3.11.
 
 Removed
 #######

@@ -2,9 +2,8 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime
-
 import tomllib
+from datetime import datetime
 
 
 # When importing metatensor-torch, this will change the definition of the classes to
