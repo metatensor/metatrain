@@ -318,6 +318,33 @@ def model_update_v10_v11(checkpoint: dict) -> None:
             state_dict[f"{prefix}_extra_state"] = {}
 
 
+def model_update_v11_v12(checkpoint: dict) -> None:
+    """
+    Update model checkpoint from version 11 to version 12.
+
+    Drop the tensor bases, ``add_lambda_basis`` and the ``species_to_species_index``
+    buffer. Tensorial targets now go through the ``tensor_basis`` extender.
+
+    :param checkpoint: The checkpoint to update.
+    """
+    for name, target in checkpoint["model_data"]["dataset_info"].targets.items():
+        if not target.is_scalar:
+            raise ValueError(
+                f"This SOAP-BPNN checkpoint predicts the tensorial target '{name}', "
+                "which is not supported anymore. Tensorial targets should now be "
+                "trained with the 'tensor_basis' extender."
+            )
+
+    checkpoint["model_data"]["model_hypers"].pop("add_lambda_basis", None)
+    for key in ["model_state_dict", "best_model_state_dict"]:
+        if (state_dict := checkpoint.get(key)) is None:
+            continue
+        for name in list(state_dict):
+            if name.startswith("basis_calculators."):
+                del state_dict[name]
+        state_dict.pop("species_to_species_index", None)
+
+
 ###########################
 # TRAINER #################
 ###########################

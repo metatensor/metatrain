@@ -11,6 +11,7 @@ from metatrain.soap_bpnn import SoapBpnn, Trainer
 from metatrain.utils.data import Dataset, DatasetInfo, get_dataset
 from metatrain.utils.data.readers import read_systems, read_targets
 from metatrain.utils.data.target_info import get_energy_target_info
+from metatrain.utils.extenders.helpers import get_default_hypers
 from metatrain.utils.hypers import init_with_defaults
 from metatrain.utils.loss import LossSpecification
 from metatrain.utils.neighbor_lists import (
@@ -51,11 +52,11 @@ def test_regression_init():
 
     expected_output = torch.tensor(
         [
-            [0.020396940410],
-            [0.205079227686],
-            [-0.079411268234],
-            [-0.356125712395],
-            [0.124165497720],
+            [0.304986953735],
+            [0.303960204124],
+            [0.198070615530],
+            [0.021733090281],
+            [0.240047261119],
         ]
     )
 
@@ -133,11 +134,11 @@ def test_regression_train(device):
 
     expected_output = torch.tensor(
         [
-            [0.643570721149],
-            [0.332709670067],
-            [1.661988496780],
-            [5.535595417023],
-            [0.667372345924],
+            [1.109692811966],
+            [0.842845797539],
+            [3.181562900543],
+            [11.537857055664],
+            [0.870458841324],
         ],
         device=device,
     )
@@ -198,6 +199,9 @@ def test_regression_train_spherical(device):
 
     hypers["training"]["num_epochs"] = 1
     hypers["training"]["num_workers"] = 0  # for reproducibility
+    tensor_basis_hypers = get_default_hypers("tensor_basis")
+    tensor_basis_hypers["outputs"] = "mtt::electron_density_basis"
+    hypers["training"]["extenders"] = {"tensor_basis": tensor_basis_hypers}
     trainer = Trainer(hypers["training"])
     model = trainer.setup(model_hypers=MODEL_HYPERS, dataset_info=dataset_info)
     trainer.train(
@@ -225,13 +229,13 @@ def test_regression_train_spherical(device):
     expected_output = torch.tensor(
         [
             [
-                -0.078104726970,
-                -0.053823154420,
-                -0.029540671036,
-                0.019028384238,
-                0.041718907654,
-                0.069593064487,
-                0.060495059937,
+                -0.118682533503,
+                -0.078888796270,
+                0.017400600016,
+                0.036107696593,
+                -0.042847584933,
+                0.083180852234,
+                -0.039050124586,
             ],
             [
                 0.000000000000,
@@ -243,13 +247,13 @@ def test_regression_train_spherical(device):
                 0.000000000000,
             ],
             [
-                -0.000719782722,
-                0.034835036844,
-                0.008860580623,
-                -0.010039208457,
-                -0.030113380402,
-                -0.019218647853,
-                -0.022736916319,
+                -0.041973479092,
+                -0.037032213062,
+                0.045658797026,
+                -0.008886484429,
+                -0.040798686445,
+                0.039045490324,
+                0.034587647766,
             ],
         ],
         device=device,

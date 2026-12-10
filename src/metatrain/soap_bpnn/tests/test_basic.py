@@ -34,14 +34,8 @@ class TestInput(InputTests, SoapBPNNTests): ...
 
 
 class TestOutput(OutputTests, SoapBPNNTests):
-    supports_vector_outputs = True
-    supports_spherical_rank2_outputs = False
-
-    supports_last_layer_features = {
-        "vector": False,
-        "spherical": False,
-        "spherical_atomic_basis": False,
-    }
+    supports_vector_outputs = False
+    supports_spherical_outputs = False
 
     # We need a batch size larger than the number of last layer features
     # in order to test that outputs are linear with respect to the
@@ -51,11 +45,11 @@ class TestOutput(OutputTests, SoapBPNNTests):
 
     @pytest.fixture
     def n_features(self):
-        return 128
+        return 32
 
     @pytest.fixture
     def n_last_layer_features(self):
-        return 128
+        return 32
 
     @pytest.fixture
     def single_atom_energy(self):
@@ -72,6 +66,7 @@ class TestAutograd(AutogradTests, SoapBPNNTests):
 
 
 class TestTorchscript(TorchscriptTests, SoapBPNNTests):
+    supports_spherical_outputs = False
     float_hypers = ["soap.cutoff.radius", "soap.cutoff.width"]
 
     def test_torchscript_with_identity(self, model_hypers, dataset_info, dtype):
@@ -81,34 +76,12 @@ class TestTorchscript(TorchscriptTests, SoapBPNNTests):
             model_hypers=hypers, dataset_info=dataset_info, dtype=dtype
         )
 
-    @pytest.mark.parametrize("add_lambda_basis", [True, False])
-    @pytest.mark.parametrize("legacy", [True, False])
-    def test_torchscript_spherical_combinations(
-        self, model_hypers, dataset_info_spherical, add_lambda_basis, legacy
-    ):
-        """
-        Tests that the model can be jitted with different combinations of legacy and
-        lambda basis.
-
-        :param model_hypers: Hyperparameters to initialize the model.
-        :param dataset_info_spherical: Dataset to initialize the model (containing
-            spherical targets).
-        :param add_lambda_basis: Whether to add lambda basis functions or not.
-        :param legacy: Whether to use the legacy path or not.
-        """
-
-        hypers = copy.deepcopy(model_hypers)
-        hypers["legacy"] = legacy
-        hypers["add_lambda_basis"] = add_lambda_basis
-        self.test_torchscript_spherical(
-            model_hypers=hypers, dataset_info_spherical=dataset_info_spherical
-        )
-
 
 class TestExported(ExportedTests, SoapBPNNTests): ...
 
 
-class TestTraining(TrainingTests, SoapBPNNTests): ...
+class TestTraining(TrainingTests, SoapBPNNTests):
+    supports_atomic_basis = False
 
 
 class TestCheckpoints(CheckpointTests, SoapBPNNTests):

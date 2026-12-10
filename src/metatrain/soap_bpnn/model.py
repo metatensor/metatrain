@@ -31,7 +31,6 @@ from metatrain.utils.sum_over_atoms import sum_over_atoms
 from . import checkpoints
 from .documentation import ModelHypers
 from .modules.power_spectrum import SoapPowerSpectrum
-from .modules.tensor_basis import ClebschGordanReal, TensorBasis
 
 
 class Identity(torch.nn.Module):
@@ -185,7 +184,7 @@ def concatenate_structures(
 
 
 class SoapBpnn(ModelInterface[ModelHypers]):
-    __checkpoint_version__ = 11
+    __checkpoint_version__ = 12
     __supported_devices__ = ["cuda", "cpu"]
     __supported_dtypes__ = [torch.float32, torch.float64]
     __default_metadata__ = ModelMetadata(
@@ -205,10 +204,7 @@ class SoapBpnn(ModelInterface[ModelHypers]):
     single_label: Labels
     _feature_labels: Labels
     key_labels: Dict[str, Labels]
-    component_labels: Dict[str, List[List[Labels]]]
     property_labels: Dict[str, List[Labels]]
-    cartesian_rank1_targets: List[str]  # torchscript needs this
-    cartesian_rank2_targets: List[str]  # torchscript needs this
 
     def __init__(self, hypers: ModelHypers, dataset_info: DatasetInfo) -> None:
         super().__init__(hypers, dataset_info, self.__default_metadata__)
@@ -231,10 +227,12 @@ class SoapBpnn(ModelInterface[ModelHypers]):
             species_to_species_index = torch.empty(
                 max(self.atomic_types) + 1, dtype=torch.long
             )
-            species_to_species_index[self.atomic_types] = torch.arange(
+            species_to_species_index[torch.tensor(self.atomic_types)] = torch.arange(
                 len(self.atomic_types)
             )
-            self.register_buffer("species_to_species_index", species_to_species_index)
+            self.register_buffer(
+                "species_to_species_index", species_to_species_index, persistent=False
+            )
         else:
             self.species_to_species_index = torch.zeros(1)  # for torchscript
 
@@ -376,33 +374,13 @@ class SoapBpnn(ModelInterface[ModelHypers]):
         )
 
         self.register_buffer("key_labels", {}, persistent=False)
-        self.register_buffer("component_labels", {}, persistent=False)
         self.register_buffer("property_labels", {}, persistent=False)
 
-        self.num_properties: Dict[str, Dict[str, int]] = {}  # by target and block
-        self.basis_calculators = torch.nn.ModuleDict({})
         self.heads = torch.nn.ModuleDict({})
         self.head_types = self.hypers["heads"]
         self.last_layers = torch.nn.ModuleDict({})
-        self.cartesian_rank1_targets: List[str] = []
-        self.cartesian_rank2_targets: List[str] = []
         for target_name, target in dataset_info.targets.items():
             self._add_output(target_name, target)
-
-        # Pre-compute spherical→Cartesian conversion matrix for rank-2 tensors.
-        # W[i,j,M] maps 9 spherical components (l=0,1,2) to 3×3 Cartesian.
-        # Convention: m=-1→y, m=0→z, m=1→x (same as _to_cartesian_rank_1).
-        U = torch.tensor([[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])  # x,y,z
-        cg = ClebschGordanReal()
-        W = torch.zeros(3, 3, 9, dtype=torch.float64)
-        offset = 0
-        for L in [0, 1, 2]:
-            cg_L = cg.get((1, 1, L)).to(torch.float64)  # shape (3, 3, 2L+1)
-            W[:, :, offset : offset + 2 * L + 1] = torch.einsum(
-                "im,jn,mnp->ijp", U.to(torch.float64), U.to(torch.float64), cg_L
-            )
-            offset += 2 * L + 1
-        self._sph_to_cart_rank2 = W
 
     def supported_outputs(self) -> Dict[str, TargetInfo]:
         return self.outputs
@@ -677,88 +655,24 @@ class SoapBpnn(ModelInterface[ModelHypers]):
         for output_name, output_layers in self.last_layers.items():
             if output_name in outputs:
                 blocks: List[TensorBlock] = []
-                for layer_idx, (layer_key, output_layer) in enumerate(
-                    output_layers.items()
-                ):
-                    components = self.component_labels[output_name][layer_idx]
-                    properties = self.property_labels[output_name][layer_idx]
-                    invariant_coefficients = output_layer(
-                        features_by_output[output_name]
-                    )
+                for layer_idx, output_layer in enumerate(output_layers.values()):
+                    atomic_property = output_layer(features_by_output[output_name])
                     if self.legacy:
-                        invariant_coefficients = self._legacy_keys_to_samples(
-                            invariant_coefficients,
+                        atomic_property = self._legacy_keys_to_samples(
+                            atomic_property,
                             legacy_sorting_indices,
                             legacy_sorted_samples,
                         )
-                    tensor_basis = torch.tensor(0)
-                    for (
-                        output_name_basis,
-                        basis_calculators_by_block,
-                    ) in self.basis_calculators.items():
-                        # need to loop again and do this due to torchscript
-                        if output_name_basis == output_name:
-                            for (
-                                basis_calculator_key,
-                                basis_calculator,
-                            ) in basis_calculators_by_block.items():
-                                if basis_calculator_key == layer_key:
-                                    tensor_basis = basis_calculator(
-                                        interatomic_vectors,
-                                        centers,
-                                        neighbors,
-                                        species,
-                                        sample_values,
-                                        selected_atoms,
-                                    )
-                    # multiply the invariant coefficients by the elements of the
-                    # tensor basis
-                    invariant_coefficients_tensor = (
-                        invariant_coefficients.block().values.reshape(
-                            (
-                                invariant_coefficients.block().values.shape[0],
-                                len(properties),
-                                tensor_basis.shape[2],
-                            )
-                        )
-                    )
-                    # [sample, property, basis], [sample, component, property] to
-                    # [sample. component, property]
-                    atomic_property_tensor = torch.einsum(
-                        "spb, scb -> scp",
-                        invariant_coefficients_tensor,
-                        tensor_basis,
-                    )
-                    if len(components) == 0:
-                        # "scalar", i.e. no components
-                        atomic_property_tensor = atomic_property_tensor.squeeze(1)
                     blocks.append(
                         TensorBlock(
-                            atomic_property_tensor,
-                            invariant_coefficients.block().samples,
-                            components,
-                            properties,
+                            atomic_property.block().values,
+                            atomic_property.block().samples,
+                            [],
+                            self.property_labels[output_name][layer_idx],
                         )
                     )
                 atomic_properties[output_name] = TensorMap(
                     self.key_labels[output_name], blocks
-                )
-
-        # Convert spherical predictions back to Cartesian basis (per-atom)
-        for name in self.cartesian_rank1_targets:
-            if name in atomic_properties:
-                atomic_properties[name] = _to_cartesian_rank_1(atomic_properties[name])
-        for name in self.cartesian_rank2_targets:
-            if name in atomic_properties:
-                atomic_properties[name] = _to_cartesian_rank_2(
-                    atomic_properties[name], self._sph_to_cart_rank2
-                )
-
-        # Process non-conservative stress targets (symmetrize + divide by volume)
-        for name in self.cartesian_rank2_targets:
-            if name in atomic_properties and "non_conservative_stress" in name:
-                atomic_properties[name] = _process_non_conservative_stress(
-                    atomic_properties[name], systems, system_indices
                 )
 
         for output_name, atomic_property in atomic_properties.items():
@@ -898,96 +812,15 @@ class SoapBpnn(ModelInterface[ModelHypers]):
         return AtomisticModel(self.eval(), metadata, capabilities)
 
     def _add_output(self, target_name: str, target: TargetInfo) -> None:
-        # register bases of spherical tensors (TensorBasis)
-        self.num_properties[target_name] = {}
-        self.basis_calculators[target_name] = torch.nn.ModuleDict({})
-        if target.is_scalar:
-            for key, block in target.layout.items():
-                dict_key = target_name
-                for n, k in zip(key.names, key.values, strict=True):
-                    dict_key += f"_{n}_{int(k)}"
-                self.num_properties[target_name][dict_key] = len(
-                    block.properties.values
-                )
-                self.basis_calculators[target_name][dict_key] = TensorBasis(
-                    self.atomic_types,
-                    self.hypers["soap"],
-                    o3_lambda=0,
-                    o3_sigma=1,
-                    add_lambda_basis=self.hypers["add_lambda_basis"],
-                    legacy=self.legacy,
-                )
-        elif target.is_spherical:
-            if len(target.layout.block(0).components) > 1:
-                raise ValueError(
-                    "SOAP-BPNN does not support target spherical tensors with rank > 1."
-                    f"'{target_name}' has rank "
-                    f"{len(target.layout.block(0).components)}."
-                )
-            for key, block in target.layout.items():
-                dict_key = target_name
-                for n, k in zip(key.names, key.values, strict=True):
-                    dict_key += f"_{n}_{int(k)}"
-                self.num_properties[target_name][dict_key] = len(
-                    block.properties.values
-                )
-                o3_lambda = int(key[0])
-                o3_sigma = int(key[1])
-                self.basis_calculators[target_name][dict_key] = TensorBasis(
-                    self.atomic_types,
-                    self.hypers["soap"],
-                    o3_lambda,
-                    o3_sigma,
-                    self.hypers["add_lambda_basis"],
-                    self.legacy,
-                )
-        elif target.is_cartesian:
-            n_cart_components = len(target.layout.block().components)
-            if n_cart_components == 1:
-                # rank-1: hard-code to spherical (o3_lambda=1, o3_sigma=1)
-                self.cartesian_rank1_targets.append(target_name)
-                dict_key = target_name + "___0"
-                self.basis_calculators[target_name][dict_key] = TensorBasis(
-                    self.atomic_types,
-                    self.hypers["soap"],
-                    1,
-                    1,
-                    self.hypers["add_lambda_basis"],
-                    self.legacy,
-                )
-            elif n_cart_components == 2:
-                # rank-2: predict as 3 spherical components (l=0,1,2)
-                self.cartesian_rank2_targets.append(target_name)
-                for o3_lambda, o3_sigma in [(0, 1), (1, -1), (2, 1)]:
-                    dict_key = (
-                        target_name + f"_o3_lambda_{o3_lambda}_o3_sigma_{o3_sigma}"
-                    )
-                    self.num_properties[target_name][dict_key] = len(
-                        target.layout.block().properties.values
-                    )
-                    self.basis_calculators[target_name][dict_key] = TensorBasis(
-                        self.atomic_types,
-                        self.hypers["soap"],
-                        o3_lambda,
-                        o3_sigma,
-                        self.hypers["add_lambda_basis"],
-                        self.legacy,
-                    )
-            else:
-                raise ValueError(
-                    "SOAP-BPNN does not support Cartesian tensors with rank > 2."
-                )
-        else:
-            raise ValueError("SOAP-BPNN only supports scalar and spherical targets.")
+        if not target.is_scalar:
+            raise ValueError(
+                "SOAP-BPNN only supports scalar targets. Tensorial targets such as "
+                f"'{target_name}' can be predicted with the 'tensor_basis' extender."
+            )
 
         if target_name not in self.head_types:  # default to linear head
             self.heads[target_name] = Identity()
         elif self.head_types[target_name] == "mlp":
-            if not target.is_scalar:
-                raise ValueError(
-                    "MLP head is only supported for scalar targets, "
-                    f"but target {target_name} is not scalar."
-                )
             self.heads[target_name] = MLPHeadMap(
                 in_keys=Labels(
                     "center_type",
@@ -1010,74 +843,21 @@ class SoapBpnn(ModelInterface[ModelHypers]):
                 f"for target {target_name}"
             )
 
-        # the other targets are not linear in the features, which are contracted
-        # with a geometry-dependent basis
-        if target.is_scalar:
-            ll_features_name = (
-                f"mtt::aux::{target_name.replace('mtt::', '')}_last_layer_features"
-            )
-            self.outputs[ll_features_name] = get_features_info(
-                self.num_features,
-                description=f"last layer features for {target_name}",
-            )
-
-        # For rank-2 Cartesian targets, construct an internal spherical layout
-        # so the last-layer/label setup matches the spherical decomposition.
-        if target_name in self.cartesian_rank2_targets:
-            num_subtargets = len(target.layout.block().properties.values)
-            internal_keys = Labels(
-                ["o3_lambda", "o3_sigma"],
-                torch.tensor([[0, 1], [1, -1], [2, 1]]),
-            )
-            internal_blocks: List[TensorBlock] = []
-            for o3_lambda in [0, 1, 2]:
-                internal_blocks.append(
-                    TensorBlock(
-                        values=torch.empty(
-                            [0, 2 * o3_lambda + 1, num_subtargets],
-                            dtype=torch.float64,
-                        ),
-                        samples=Labels(
-                            ["system", "atom"],
-                            torch.empty((0, 2), dtype=torch.int32),
-                        ),
-                        components=[
-                            Labels(
-                                "o3_mu",
-                                torch.arange(-o3_lambda, o3_lambda + 1).reshape(-1, 1),
-                            )
-                        ],
-                        properties=target.layout.block().properties,
-                    )
-                )
-            layout_for_layers = TensorMap(keys=internal_keys, blocks=internal_blocks)
-        else:
-            layout_for_layers = target.layout
+        ll_features_name = (
+            f"mtt::aux::{target_name.replace('mtt::', '')}_last_layer_features"
+        )
+        self.outputs[ll_features_name] = get_features_info(
+            self.num_features,
+            description=f"last layer features for {target_name}",
+        )
 
         # last linear layers, one per block
         self.last_layers[target_name] = torch.nn.ModuleDict({})
-        for key, block in layout_for_layers.items():
+        for key, block in target.layout.items():
             dict_key = target_name
             for n, k in zip(key.names, key.values, strict=True):
                 dict_key += f"_{n}_{int(k)}"
-            # the spherical tensor basis is made of 2*l+1 tensors, same as the number
-            # of components. The lambda basis adds a further 2*l+1 tensors, but only
-            # if lambda > 1
-            basis_size = (
-                1
-                if target.is_scalar
-                else (
-                    len(block.components[0])
-                    if (len(block.components[0]) == 1 or len(block.components[0]) == 3)
-                    else (
-                        2 * len(block.components[0])
-                        if self.hypers["add_lambda_basis"]
-                        else len(block.components[0])
-                    )
-                )
-            )
-            out_features = len(block.properties.values) * basis_size
-            out_properties = Labels.range("property", out_features)
+            out_properties = Labels.range("property", len(block.properties.values))
             if self.legacy:
                 in_keys = Labels(
                     "center_type",
@@ -1090,17 +870,14 @@ class SoapBpnn(ModelInterface[ModelHypers]):
             self.last_layers[target_name][dict_key] = LinearMap(
                 in_keys=in_keys,
                 in_features=self.n_inputs_last_layer,
-                out_features=out_features,
+                out_features=len(block.properties.values),
                 bias=False,
                 out_properties=out_properties_list,
             )
 
-        self.key_labels[target_name] = layout_for_layers.keys
-        self.component_labels[target_name] = [
-            block.components for block in layout_for_layers.blocks()
-        ]
+        self.key_labels[target_name] = target.layout.keys
         self.property_labels[target_name] = [
-            block.properties for block in layout_for_layers.blocks()
+            block.properties for block in target.layout.blocks()
         ]
 
         self.outputs[target_name] = target
@@ -1151,103 +928,3 @@ def _remove_center_type_from_properties(tensor_map: TensorMap) -> TensorMap:
             )
         )
     return TensorMap(keys=tensor_map.keys, blocks=new_blocks)
-
-
-def _to_cartesian_rank_1(tensor_map: TensorMap) -> TensorMap:
-    """
-    Convert a spherical tensormap with o3_lambda=1, o3_sigma=1 to a rank-1 Cartesian
-    tensor.
-
-    :param tensor_map: input TensorMap with spherical tensors
-    :return: TensorMap with Cartesian tensors
-    """
-    new_blocks: List[TensorBlock] = []
-    for block in tensor_map.blocks():
-        new_blocks.append(
-            TensorBlock(
-                values=block.values.roll(1, 1),
-                samples=block.samples,
-                components=[
-                    Labels(
-                        "xyz",
-                        torch.arange(3, device=block.values.device).reshape(-1, 1),
-                    )
-                ],
-                properties=block.properties,
-            )
-        )
-    return TensorMap(keys=tensor_map.keys, blocks=new_blocks)
-
-
-def _to_cartesian_rank_2(tensor_map: TensorMap, W: torch.Tensor) -> TensorMap:
-    """
-    Convert spherical blocks (l=0, l=1, l=2) to a rank-2 Cartesian tensor.
-
-    :param tensor_map: TensorMap with 3 blocks keyed by ``(o3_lambda, o3_sigma)``:
-        ``(0,1)``, ``(1,-1)``, ``(2,1)``. Each block has shape
-        ``[n_samples, 2l+1, n_props]``.
-    :param W: conversion matrix of shape ``(3, 3, 9)``, mapping 9 spherical
-        components to 3x3 Cartesian.
-    :return: TensorMap with 1 block, components ``[xyz_1, xyz_2]``,
-        shape ``[n_samples, 3, 3, n_props]``.
-    """
-    # Concatenate spherical components: [n_samples, 1+3+5, n_props] = [n, 9, p]
-    sph = torch.cat([block.values for block in tensor_map.blocks()], dim=1)
-
-    # Apply conversion: T_ij^p = W_ij^M * S_M^p
-    cart = torch.einsum("ijM,nMp->nijp", W.to(dtype=sph.dtype, device=sph.device), sph)
-
-    device = cart.device
-    samples = tensor_map.block(0).samples
-    keys = Labels(
-        names=["_"],
-        values=torch.tensor([[0]], device=device),
-    )
-    block = TensorBlock(
-        values=cart,
-        samples=samples,
-        components=[
-            Labels("xyz_1", torch.arange(3, device=device).reshape(-1, 1)),
-            Labels("xyz_2", torch.arange(3, device=device).reshape(-1, 1)),
-        ],
-        properties=tensor_map.block(0).properties,
-    )
-    return TensorMap(keys=keys, blocks=[block])
-
-
-def _process_non_conservative_stress(
-    tensor_map: TensorMap,
-    systems: List[System],
-    system_indices: torch.Tensor,
-) -> TensorMap:
-    """
-    Symmetrize and normalize by cell volume a rank-2 Cartesian tensor
-    representing non-conservative stress.
-
-    :param tensor_map: TensorMap with 1 block, shape ``[n_atoms, 3, 3, n_props]``.
-    :param systems: List of systems (to extract cell volumes).
-    :param system_indices: Tensor mapping each atom to its system index ``[n_atoms]``.
-    :return: Processed TensorMap with same structure.
-    """
-    block = tensor_map.block(0)
-    values = block.values  # (n_atoms, 3, 3, n_props)
-
-    # Compute volumes
-    volumes = torch.stack([torch.abs(torch.det(system.cell)) for system in systems])
-    # Zero volume → inf (non-periodic directions have zero cell vectors)
-    volumes[volumes == 0.0] = torch.inf
-    volumes_per_atom = volumes[system_indices].reshape(-1, 1, 1, 1)
-
-    # Divide by volume
-    values = values / volumes_per_atom
-
-    # Symmetrize: (T + T^T) / 2
-    values = (values + values.transpose(1, 2)) / 2.0
-
-    new_block = TensorBlock(
-        values=values,
-        samples=block.samples,
-        components=block.components,
-        properties=block.properties,
-    )
-    return TensorMap(keys=tensor_map.keys, blocks=[new_block])

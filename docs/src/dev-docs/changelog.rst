@@ -134,6 +134,7 @@ Changed
   with its layout, instead of a ``ModelOutput`` (#1317).
 - ``mtt::aux::mace_features`` has one block for each irrep, with repeated irreps
   along the ``i_irrep`` property (#1317).
+- SOAP-BPNN uses the non-legacy implementation (``legacy: false``) by default.
 
 Removed
 #######
@@ -142,6 +143,10 @@ Removed
   targets, so LLPR is not available for them (#1317).
 - ``python-hostlist`` (GPL-licensed) is no longer a dependency. SLURM node lists are
   now parsed by metatrain itself (#1362).
+- SOAP-BPNN only predicts scalar targets. Spherical and Cartesian targets are now
+  predicted by adding the ``tensor_basis`` extender to the training options, and the
+  ``add_lambda_basis`` hyperparameter moved to the extender. SOAP-BPNN checkpoints
+  with tensorial targets can no longer be loaded.
 
 Version 2026.4.1 - 2026-09-25
 -----------------------------
