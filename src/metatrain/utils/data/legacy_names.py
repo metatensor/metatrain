@@ -1,12 +1,16 @@
-"""Checkpoint fixes for target names that metatomic has since renamed."""
+"""Fixes for target names that metatomic has since renamed, in checkpoints and in
+training options."""
 
+import warnings
 from typing import Any
 
 import metatensor.torch as mts
 import torch
 from metatensor.torch import Labels, TensorBlock, TensorMap
+from omegaconf import DictConfig, ListConfig
 
 from metatrain.utils.data.target_info import TargetInfo
+from metatrain.utils.omegaconf import _rename_deprecated_target_names
 
 
 # ``non_conservative_forces`` was renamed to ``non_conservative_force`` in
@@ -220,3 +224,45 @@ def upgrade_legacy_non_conservative_force(checkpoint: dict) -> None:
     wrapped = checkpoint.get("wrapped_model_checkpoint")
     if isinstance(wrapped, dict):
         upgrade_legacy_non_conservative_force(wrapped)
+
+
+def rename_deprecated_target_options(architecture: DictConfig) -> None:
+    """Rename deprecated target names in the training options keyed by target name.
+
+    These options use the target names of the dataset config, so they get the same
+    renames, as in ``loss: {non_conservative_forces: ...}``. ``inherit_heads`` maps
+    targets of the dataset config to targets of the checkpoint, so its values only get
+    the rename that the checkpoint upgrade applies, ``non_conservative_forces`` to
+    ``non_conservative_force``.
+
+    :param architecture: The ``architecture`` section of the training options, updated
+        in place.
+    """
+    for section, name in [
+        ("training", "loss"),
+        ("training", "fixed_scaling_weights"),
+        ("training", "atomic_baseline"),
+        ("training", "per_structure_targets"),
+        ("model", "num_ensemble_members"),  # LLPR
+        ("model", "readout_type"),  # PET
+        ("model", "head_type"),  # PET
+        ("model", "heads"),  # SOAP-BPNN, SPACE
+    ]:
+        option = architecture.get(section, {}).get(name)
+        if isinstance(option, (DictConfig, ListConfig)):
+            _rename_deprecated_target_names(option, f"'{name}' option")
+
+    inherit_heads = (
+        architecture.get("training", {}).get("finetune", {}).get("inherit_heads")
+    )
+    if isinstance(inherit_heads, DictConfig):
+        _rename_deprecated_target_names(inherit_heads, "'inherit_heads' option")
+        for target, source in inherit_heads.items():
+            if (new_source := _new_target_name(source)) != source:
+                warnings.warn(
+                    f"'{source}' target name is deprecated, please update the input "
+                    f"YAML to use '{new_source}' instead in the 'inherit_heads' option",
+                    DeprecationWarning,
+                    stacklevel=3,
+                )
+                inherit_heads[target] = new_source
