@@ -23,7 +23,7 @@ component_management:
       name: Composition
       paths:
         - "src/metatrain/composition/.*"
-    
+
     - component_id: scaler
       name: Scaler
       paths:
@@ -48,6 +48,11 @@ component_management:
       name: LLPR
       paths:
         - "src/metatrain/llpr/.*"
+
+    - component_id: extenders
+      name: Extenders
+      paths:
+        - "src/metatrain/utils/extenders/.*"
 
     # experimental architectures
     - component_id: flashmd
@@ -89,12 +94,10 @@ ignore:
   # no need to report coverage of the test code themself
   - "src/metatrain/utils/testing/.*"
   - "src/metatrain/.*/tests/.*"
+  - "src/metatrain/utils/extenders/testing/.*"
   # we don't currently run distributed tests on CI
   - "src/metatrain/utils/distributed/.*"
   # auto-generated
   - "src/metatrain/_version.py"
-  # Folders in extenders, which implement particular extenders
-  # that are tested separately.
-  - "src/metatrain/utils/extenders/.*/.*"
 
 comment: false

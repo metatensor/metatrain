@@ -39,12 +39,15 @@ jobs:
         enable-cache: true
         activate-environment: true
 
-    - name: Set tox
+    - name: Set tox and coverage
       run: |
+        uv pip install coverage[toml]
         uv tool install tox --with tox-uv
 
-    - name: run Python tests
-      run: tox -e extenders-tests
+    - name: run Python tests and generate coverage
+      run: |
+        tox -e extenders-tests
+        coverage xml -o coverage.xml
       env:
         # Use the CPU only version of torch when building/running the code
         PIP_EXTRA_INDEX_URL: https://download.pytorch.org/whl/cpu
@@ -58,5 +61,5 @@ jobs:
       with:
         # https://github.com/codecov/codecov-action/issues/1842
         fail_ci_if_error: false
-        files: tests/coverage.xml
+        files: coverage.xml
         token: ${{ secrets.CODECOV_TOKEN }}
