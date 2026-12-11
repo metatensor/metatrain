@@ -505,6 +505,7 @@ class BaseCompositionModel(nn.Module):
             contain unsupported keys.
         """
         device = systems[0].positions.device
+        dtype = systems[0].positions.dtype
 
         # Build the sample labels that are required
         _, sample_labels = _get_system_indices_and_labels(systems, device)
@@ -549,16 +550,22 @@ class BaseCompositionModel(nn.Module):
                     ).to(device=device)
                     X_block = X_block[atom_type_mask]
 
+                # The weights can be stored with a different dtype than the systems
+                # (e.g. float64 weights from older checkpoints with a float32 model),
+                # so we convert them here without modifying the stored weights.
+                #
+                # FIXME: this should be removed once we have proper mixed-precision
+                # support in `MetatrainModel`.
+                weight_values = weight_block.values.to(dtype=dtype)
+
                 # Compute X.T @ W
                 if self.sample_kinds[output_name] != "per_atom":
-                    out_vals = torch.tensordot(
-                        X_block, weight_block.values, dims=([1], [0])
-                    )
+                    out_vals = torch.tensordot(X_block, weight_values, dims=([1], [0]))
                 else:
                     # No multiplication is needed for per-atom targets, we just need to
                     # broadcast the weights according to the atom types in the samples.
                     # This also avoids NaN getting leaked from one atom type to another.
-                    out_vals = weight_block.values[X_block.argmax(dim=1)]
+                    out_vals = weight_values[X_block.argmax(dim=1)]
 
                 prediction_blocks.append(
                     TensorBlock(

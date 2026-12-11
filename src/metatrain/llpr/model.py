@@ -715,12 +715,6 @@ class LLPRUncertaintyModel(ModelInterface[ModelHypers]):
             if model_state_dict is None:
                 model_state_dict = checkpoint["model_state_dict"]
 
-        llpr_model = cls(**checkpoint["model_data"])
-        llpr_model.set_wrapped_model(
-            model,
-            covariances=any(key.endswith(".covariance") for key in model_state_dict),
-        )
-
         # the covariances are always in float64
         dtype = next(
             value.dtype
@@ -729,9 +723,21 @@ class LLPRUncertaintyModel(ModelInterface[ModelHypers]):
             and torch.is_floating_point(value)
             and not key.endswith(".covariance")
         )
+
+        # Only move the LLPR state to the checkpoint dtype, before and after setting
+        # the wrapped model (which creates the per-target state). The wrapped model
+        # is already loaded, and moving it would cast its float64 data (e.g. scaler
+        # or composition weights) to the dtype of the LLPR state.
+        llpr_model = cls(**checkpoint["model_data"]).to(dtype)
+        llpr_model.set_wrapped_model(
+            model,
+            covariances=any(key.endswith(".covariance") for key in model_state_dict),
+        )
+        llpr_model.targets.to(dtype)
+
         # the wrapped model is not part of the state dict, as it is loaded from its
         # own checkpoint
-        missing_keys, unexpected_keys = llpr_model.to(dtype).load_state_dict(
+        missing_keys, unexpected_keys = llpr_model.load_state_dict(
             model_state_dict, strict=False
         )
         missing_keys = [key for key in missing_keys if not key.startswith("model.")]

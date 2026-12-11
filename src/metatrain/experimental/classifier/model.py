@@ -307,7 +307,6 @@ class Classifier(ModelInterface[ModelHypers]):
             )
         elif context == "export":
             classifier_model = cls(**checkpoint["model_data"])
-            classifier_model.set_wrapped_model(model)
 
             state_dict = checkpoint["model_state_dict"]
             input_feat_size = None
@@ -328,8 +327,14 @@ class Classifier(ModelInterface[ModelHypers]):
 
             classifier_model.build_mlp(input_feat_size, num_classes)
 
+            # Move the classifier to the dtype of the wrapped model before setting the
+            # wrapped model: it is already loaded, and moving it would cast its
+            # float64 data (e.g. scaler or composition weights) to the dtype of its
+            # weights.
             dtype = next(model.parameters()).dtype
-            classifier_model.to(dtype).load_state_dict(state_dict, strict=False)
+            classifier_model.to(dtype)
+            classifier_model.set_wrapped_model(model)
+            classifier_model.load_state_dict(state_dict, strict=False)
             return classifier_model
 
     def export(self, metadata: Optional[ModelMetadata] = None) -> AtomisticModel:
