@@ -7,6 +7,6 @@ COPY . /metatrain/
 
 RUN uv venv /mtt-venv && \
 	. /mtt-venv/bin/activate && \
-	uv pip install --no-cache-dir torch==2.8.0+cu129 setuptools wheel cmake>=3.30 && \
+	uv pip install --no-cache-dir torch==2.14.1+cu126 setuptools wheel cmake>=3.30 && \
 	uv pip install --no-cache-dir --no-build-isolation sphericart-torch && \
 	uv pip install --no-cache-dir /metatrain[soap-bpnn]
