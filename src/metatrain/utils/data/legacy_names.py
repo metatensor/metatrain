@@ -226,11 +226,28 @@ def upgrade_legacy_non_conservative_force(checkpoint: dict) -> None:
         upgrade_legacy_non_conservative_force(wrapped)
 
 
+def _rename_target_names(names: Any, section: str) -> Any:
+    """Rename deprecated target names in an option that gives one name or a list.
+
+    :param names: A target name, a list of them, or any other option value, which is
+        returned unchanged.
+    :param section: Description of the option, used in the deprecation warnings.
+    :return: ``names`` with the current target names.
+    """
+    if isinstance(names, str):
+        return _rename_deprecated_target_names(ListConfig([names]), section)[0]
+    if isinstance(names, ListConfig) and all(isinstance(n, str) for n in names):
+        return _rename_deprecated_target_names(names, section)
+    return names
+
+
 def rename_deprecated_target_options(architecture: DictConfig) -> None:
-    """Rename deprecated target names in the training options keyed by target name.
+    """Rename deprecated target names in the training options that name targets.
 
     These options use the target names of the dataset config, so they get the same
-    renames, as in ``loss: {non_conservative_forces: ...}``. ``inherit_heads`` maps
+    renames, as in ``loss: {non_conservative_forces: ...}``. So do the ``outputs``
+    and ``inputs`` of extenders, also in the short form
+    ``extenders: {tensor_basis: non_conservative_forces}``. ``inherit_heads`` maps
     targets of the dataset config to targets of the checkpoint, so its values only get
     the rename that the checkpoint upgrade applies, ``non_conservative_forces`` to
     ``non_conservative_force``.
@@ -251,6 +268,17 @@ def rename_deprecated_target_options(architecture: DictConfig) -> None:
         option = architecture.get(section, {}).get(name)
         if isinstance(option, (DictConfig, ListConfig)):
             _rename_deprecated_target_names(option, f"'{name}' option")
+
+    extenders = architecture.get("training", {}).get("extenders")
+    if isinstance(extenders, DictConfig):
+        for extender, hypers in extenders.items():
+            section = f"'{extender}' extender"
+            if not isinstance(hypers, DictConfig):
+                extenders[extender] = _rename_target_names(hypers, section)
+                continue
+            for key in ("outputs", "inputs"):
+                if key in hypers:
+                    hypers[key] = _rename_target_names(hypers[key], section)
 
     inherit_heads = (
         architecture.get("training", {}).get("finetune", {}).get("inherit_heads")
