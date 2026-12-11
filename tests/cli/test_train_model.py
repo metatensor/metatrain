@@ -1,5 +1,6 @@
 import copy
 import glob
+import gzip
 import logging
 import os
 import re
@@ -966,6 +967,53 @@ def test_transfer_learn_inherit_heads_invalid_destination(
         train_model(options_pet_transfer_learn_invalid_dest)
 
 
+@pytest.mark.parametrize("target", ["mtt::force", "non_conservative_forces"])
+def test_transfer_learn_inherit_heads_deprecated_target_name(
+    options_pet, caplog, monkeypatch, tmp_path, target
+):
+    """`inherit_heads` from a checkpoint trained with `non_conservative_forces`."""
+    monkeypatch.chdir(tmp_path)
+    ase.io.write("ethanol.xyz", ase.io.read(DATASET_PATH_ETHANOL, ":10"))
+    # PET v21 model trained before the rename, with a `non_conservative_forces` target
+    checkpoint = (
+        Path(__file__).parents[2]
+        / "src/metatrain/pet/tests/checkpoints"
+        / "model-v21_trainer-v16_non-conservative-forces.ckpt.gz"
+    )
+    with gzip.open(checkpoint, "rb") as input, open("model.ckpt", "wb") as output:
+        shutil.copyfileobj(input, output)
+
+    options_pet["training_set"]["systems"]["read_from"] = "ethanol.xyz"
+    options_pet["training_set"]["targets"]["energy"]["key"] = "energy"
+    options_pet["training_set"]["targets"][target] = OmegaConf.create(
+        {
+            "key": "forces",
+            "quantity": "force",
+            "unit": "eV/A",
+            "sample_kind": "atom",
+            "type": {"cartesian": {"rank": 1}},
+        }
+    )
+    options_pet["architecture"]["training"]["finetune"] = {
+        "method": "full",
+        "read_from": "model.ckpt",
+        "inherit_heads": {target: "non_conservative_forces"},
+    }
+
+    caplog.set_level(logging.INFO)
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        raw_train_model(options_pet)
+
+    message = "instead in the 'inherit_heads' option"
+    assert any(message in str(w.message) for w in record)
+    new_target = target.replace("non_conservative_forces", "non_conservative_force")
+    assert (
+        "Inheriting initial weights for heads and last layers for targets: "
+        f"from ['non_conservative_force'] to ['{new_target}']" in caplog.text
+    )
+
+
 @pytest.mark.parametrize("move_folder", [True, False])
 def test_restart_auto(
     options, caplog, monkeypatch, tmp_path, move_folder, MODEL_PATH_64_BIT
@@ -1468,6 +1516,104 @@ def test_train_memmap_dataset(monkeypatch, tmp_path, options_pet):
     )
 
     train_model(options_pet)
+
+
+def _train_on_legacy_force_target(options):
+    """Train on 10 ethanol frames, with forces under the deprecated target name."""
+    ase.io.write("ethanol.xyz", ase.io.read(DATASET_PATH_ETHANOL, ":10"))
+    options["training_set"]["systems"]["read_from"] = "ethanol.xyz"
+    options["training_set"]["targets"]["energy"]["key"] = "energy"
+    options["training_set"]["targets"]["non_conservative_forces"] = OmegaConf.create(
+        {
+            "key": "forces",
+            "quantity": "force",
+            "unit": "eV/A",
+            "sample_kind": "atom",
+            "type": {"cartesian": {"rank": 1}},
+        }
+    )
+    options["architecture"]["training"]["batch_size"] = 2
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("loss", {"non_conservative_forces": {"weight": 0.1}}),
+        ("fixed_scaling_weights", {"non_conservative_forces": 1.0}),
+        ("atomic_baseline", {"non_conservative_forces": 0.0}),
+        ("per_structure_targets", ["non_conservative_forces"]),
+    ],
+)
+def test_train_deprecated_target_name_in_training_option(
+    monkeypatch, tmp_path, options_pet, name, value
+):
+    """Training options keyed by target name get the target rename too."""
+    monkeypatch.chdir(tmp_path)
+    _train_on_legacy_force_target(options_pet)
+    options_pet["architecture"]["training"][name] = value
+
+    # without `setup_logging`, which sends the warnings to the logger
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        raw_train_model(options_pet)
+
+    option = OmegaConf.load("options_restart.yaml")["architecture"]["training"][name]
+    assert "non_conservative_force" in option
+    assert "non_conservative_forces" not in option
+    assert any(f"instead in the '{name}' option" in str(w.message) for w in record)
+
+
+@pytest.mark.parametrize(
+    "name, value", [("readout_type", "one-hot"), ("head_type", "per_block")]
+)
+def test_train_deprecated_target_name_in_model_option(
+    monkeypatch, tmp_path, options_pet, name, value
+):
+    """Model hypers keyed by target name get the target rename too."""
+    monkeypatch.chdir(tmp_path)
+    _train_on_legacy_force_target(options_pet)
+    options_pet["architecture"]["model"] = {name: {"non_conservative_forces": value}}
+
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        raw_train_model(options_pet)
+    assert any(f"instead in the '{name}' option" in str(w.message) for w in record)
+
+    checkpoint = torch.load("model.ckpt", weights_only=False)
+    hypers = checkpoint["core"]["model_data"]["model_hypers"]
+    assert hypers[name] == {"non_conservative_force": value}
+
+
+@pytest.mark.parametrize(
+    "hypers",
+    [
+        {"outputs": "non_conservative_forces"},
+        # validating the short form gives this warning with any target name
+        pytest.param(
+            "non_conservative_forces",
+            marks=pytest.mark.filterwarnings(
+                "ignore:Pydantic serializer warnings:UserWarning"
+            ),
+        ),
+    ],
+)
+def test_train_deprecated_target_name_in_extender(
+    monkeypatch, tmp_path, options, hypers
+):
+    """Extender outputs get the target rename too, in the full and the short form."""
+    monkeypatch.chdir(tmp_path)
+    _train_on_legacy_force_target(options)
+    # SOAP-BPNN predicts the force through the tensor basis extender
+    options["architecture"]["training"]["extenders"] = {"tensor_basis": hypers}
+
+    match = "'non_conservative_forces' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match) as record:
+        raw_train_model(options)
+    message = "instead in the 'tensor_basis' extender"
+    assert any(message in str(w.message) for w in record)
+
+    training = OmegaConf.load("options_restart.yaml")["architecture"]["training"]
+    assert training["extenders"]["tensor_basis"]["outputs"] == "non_conservative_force"
 
 
 @pytest.mark.skipif(not WANDB_AVAILABLE.present, reason=WANDB_AVAILABLE.message)
