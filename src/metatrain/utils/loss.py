@@ -2,6 +2,7 @@
 # We ignore misc errors in this file because TypedDict
 # with default values is not allowed by mypy.
 import math
+import warnings
 from abc import ABC, abstractmethod
 from enum import Enum
 from typing import Any, Dict, List, Literal, Optional, Type
@@ -10,11 +11,15 @@ import metatensor.torch as mts
 import torch
 import torch.nn.functional as F
 from metatensor.torch import TensorBlock, TensorMap
+from metatomic.torch import System, unit_conversion_factor
 from pydantic import ConfigDict, with_config
 from torch.nn.modules.loss import _Loss
 from typing_extensions import NotRequired, TypedDict
 
 from metatrain.utils.data import TargetInfo
+
+from .atomic_basis.basis import flatten_coefficients, integrals
+from .atomic_basis.metric import MetricBuilder
 
 
 @with_config(ConfigDict(extra="allow"))
@@ -70,6 +75,7 @@ class LossInterface(ABC):
         predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Optional[Any] = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Compute the loss value.
@@ -78,6 +84,7 @@ class LossInterface(ABC):
             for those targets.
         :param targets: mapping from target names to the reference targets.
         :param extra_data: Any extra data needed for the loss computation.
+        :param systems: the systems of the batch.
 
         :return: Value of the loss.
         """
@@ -88,6 +95,7 @@ class LossInterface(ABC):
         predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Optional[Any] = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Alias to compute() for direct invocation.
@@ -96,10 +104,11 @@ class LossInterface(ABC):
             for those targets.
         :param targets: mapping from target names to the reference targets.
         :param extra_data: Any extra data needed for the loss computation.
+        :param systems: the systems of the batch.
 
         :return: Value of the loss.
         """
-        return self.compute(predictions, targets, extra_data)
+        return self.compute(predictions, targets, extra_data, systems)
 
     @classmethod
     def from_config(cls, cfg: Dict[str, Any]) -> "LossInterface":
@@ -221,6 +230,7 @@ class BaseTensorMapLoss(LossInterface):
         predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Optional[Any] = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Compute the unmasked pointwise loss.
@@ -228,6 +238,7 @@ class BaseTensorMapLoss(LossInterface):
         :param predictions: mapping of names to :py:class:`TensorMap`.
         :param targets: mapping of names to :py:class:`TensorMap`.
         :param extra_data: ignored for unmasked losses.
+        :param systems: the systems of the batch.
         :return: scalar torch.Tensor loss.
         """
         tensor_map_pred = predictions[self.target]
@@ -256,6 +267,7 @@ class MaskedTensorMapLoss(BaseTensorMapLoss):
         predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Optional[Dict[str, TensorMap]] = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Gather and flatten target and prediction blocks, then compute loss.
@@ -266,6 +278,7 @@ class MaskedTensorMapLoss(BaseTensorMapLoss):
             target ``name`` used in the constructor, there is a corresponding data field
             ``name + "_mask"`` that contains the tensor to be used for masking. It
             should have the same metadata as the target and prediction tensors.
+        :param systems: the systems of the batch.
         :return: Scalar loss tensor.
         """
         mask_key = f"{self.target}_mask"
@@ -498,6 +511,7 @@ class ShiftAgnosticMSE(LossInterface):
         model_predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Any | None = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Gather and flatten target and prediction blocks, then compute shift
@@ -506,6 +520,7 @@ class ShiftAgnosticMSE(LossInterface):
         :param model_predictions: Mapping from target names to TensorMaps.
         :param targets: Mapping from target names to TensorMaps.
         :param extra_data: extra data, not needed for this loss function
+        :param systems: the systems of the batch.
 
         :return: Scalar loss tensor.
         """
@@ -708,6 +723,7 @@ class TensorMapEnsembleLoss(BaseTensorMapLoss):
         predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Optional[Dict[str, TensorMap]] = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Gather and flatten target and prediction blocks, then compute loss.
@@ -716,6 +732,7 @@ class TensorMapEnsembleLoss(BaseTensorMapLoss):
             ensemble as the outer-most property dimension.
         :param targets: Mapping from target names to their ref value TensorMaps.
         :param extra_data: Ignored for this loss.
+        :param systems: the systems of the batch.
         :return: Scalar loss tensor.
         """
 
@@ -984,6 +1001,7 @@ class TensorMapEmpiricalCRPSLoss(TensorMapEnsembleLoss):
         predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Optional[Dict[str, TensorMap]] = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Gather and flatten target and prediction blocks, then compute loss.
@@ -992,6 +1010,7 @@ class TensorMapEmpiricalCRPSLoss(TensorMapEnsembleLoss):
             ensemble as the outer-most property dimension.
         :param targets: Mapping from target names to their ref value TensorMaps.
         :param extra_data: Ignored for this loss.
+        :param systems: the systems of the batch.
         :return: Scalar loss tensor.
         """
 
@@ -1036,10 +1055,16 @@ class LossAggregator(LossInterface):
 
     :param targets: mapping from target names to :py:class:`TargetInfo`.
     :param config: per-target configuration dict.
+    :param scaler: the scaler of the model, for the losses that undo its scales.
+    :param length_unit: length unit of the dataset, for the losses that need it.
     """
 
     def __init__(
-        self, targets: Dict[str, TargetInfo], config: Dict[str, LossSpecification]
+        self,
+        targets: Dict[str, TargetInfo],
+        config: Dict[str, LossSpecification],
+        scaler: Optional[torch.nn.Module] = None,
+        length_unit: str = "",
     ):
         super().__init__(name="", gradient=None, weight=0.0, reduction="mean")
         self.losses: Dict[str, LossInterface] = {}
@@ -1057,6 +1082,10 @@ class LossAggregator(LossInterface):
                     }
                 ),
             )
+
+            context: Dict[str, Any] = {}
+            if target_config["type"] == LossType.FIELD_MSE.key:
+                context = {"scaler": scaler, "length_unit": length_unit}
 
             # Create main loss and its scheduler
             base_loss = create_loss(
@@ -1076,6 +1105,7 @@ class LossAggregator(LossInterface):
                         "gradients",
                     )
                 },
+                **context,
             )
             self.losses[target_name] = base_loss
             self.metadata[target_name] = {
@@ -1149,6 +1179,7 @@ class LossAggregator(LossInterface):
         predictions: Dict[str, TensorMap],
         targets: Dict[str, TensorMap],
         extra_data: Optional[Any] = None,
+        systems: Optional[List[System]] = None,
     ) -> torch.Tensor:
         """
         Sum over all scheduled losses present in the predictions.
@@ -1156,6 +1187,7 @@ class LossAggregator(LossInterface):
         :param predictions: mapping from target names to :py:class:`TensorMap`.
         :param targets: mapping from target names to :py:class:`TensorMap`.
         :param extra_data: Any extra data needed for the loss computation.
+        :param systems: the systems of the batch.
         :return: scalar torch.Tensor with the total loss.
         """
         # Initialize a zero tensor matching the dtype and device of the first block
@@ -1170,10 +1202,185 @@ class LossAggregator(LossInterface):
             if term.target not in predictions:
                 continue
             total_loss = total_loss + term.weight * term.compute(
-                predictions, targets, extra_data
+                predictions, targets, extra_data, systems
             )
 
         return total_loss
+
+
+_SINGLET_TOLERANCE = 0.5
+
+
+def _quadratic_form(vector: torch.Tensor, matrix: torch.Tensor) -> torch.Tensor:
+    return torch.dot(vector, torch.mv(matrix, vector))
+
+
+class FieldMSELoss(LossInterface):
+    """
+    Squared error of a scalar field, in the norm given by a two-centre metric.
+
+    For a field :math:`\\rho(r) = \\sum_i c_i \\phi_i(r)` and a two-centre metric
+    :math:`M` of the auxiliary basis, the loss of a system is
+    :math:`\\Delta c^T M \\Delta c`. With ``metric="overlap"`` this is
+
+    .. math::
+
+        \\int |\\rho_\\mathrm{pred}(r) - \\rho_\\mathrm{ref}(r)|^2 \\, dr ,
+
+    and with ``metric="coulomb"`` the electrostatic self-energy of
+    :math:`\\rho_\\mathrm{pred} - \\rho_\\mathrm{ref}`.
+
+    The target must be an atomic-basis target with the coefficients in the
+    conventions of :py:mod:`~metatrain.utils.atomic_basis.basis`, for non-periodic
+    systems. The value is the total error of each
+    system, reduced over the systems of the batch.
+
+    The per-target scales of ``scaler`` are applied to the predictions and the
+    targets before the metric, so the value is the physical error.
+
+    Two options adapt the loss to a spin density
+    :math:`\\rho_\\alpha - \\rho_\\beta`. ``mask_zero_targets`` gives a zero loss
+    to the systems whose reference coefficients are all exactly zero, the
+    placeholder of a restricted calculation. ``sign_invariant_singlets`` scores the
+    systems whose reference integrates to less than 0.5 in absolute value
+    against both signs of the reference and keeps the smaller error, since flipping
+    every spin of such a solution gives a degenerate one. Both need the reference as
+    stored in the dataset, so the ``atomic_baseline`` of the target must be fixed to
+    zero.
+
+    :param name: key of the coefficient target.
+    :param gradient: not supported; must be ``None``.
+    :param weight: weight of this term in the aggregated loss.
+    :param reduction: ``"mean"``, ``"sum"`` or ``"none"``.
+    :param aux_basis: auxiliary basis the reference coefficients were fitted in, as
+        accepted by :py:func:`~metatrain.utils.atomic_basis.basis.load_element_basis`.
+    :param metric: ``"overlap"`` or ``"coulomb"``.
+    :param mask_zero_targets: whether to skip systems whose reference coefficients
+        are all zero.
+    :param sign_invariant_singlets: whether to score systems whose reference
+        integrates to zero against the better of the two signs of the reference.
+    :param scaler: the scaler of the model, whose per-target scales the trainer
+        removes from the targets.
+    :param length_unit: length unit of the positions of the systems.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        gradient: Optional[str],
+        weight: float,
+        reduction: str,
+        aux_basis: str,
+        metric: str = "overlap",
+        mask_zero_targets: bool = False,
+        sign_invariant_singlets: bool = False,
+        scaler: Optional[torch.nn.Module] = None,
+        length_unit: str = "",
+    ):
+        super().__init__(name, gradient, weight, reduction)
+        if gradient is not None:
+            raise NotImplementedError(
+                "the 'field_mse' loss does not support gradients of the target."
+            )
+        if scaler is None:
+            raise ValueError(
+                "the 'field_mse' loss needs the scaler of the model, which the "
+                "trainer of this architecture does not provide."
+            )
+        if mask_zero_targets or sign_invariant_singlets:
+            warnings.warn(
+                "the spin options of the 'field_mse' loss need the reference as "
+                f"stored in the dataset: make sure the atomic baseline of '{name}' "
+                f"is disabled, with `atomic_baseline: {{{name}: 0.0}}` in the "
+                "training options.",
+                stacklevel=2,
+            )
+        self.builder = MetricBuilder(aux_basis, metric)
+        self.mask_zero_targets = mask_zero_targets
+        self.sign_invariant_singlets = sign_invariant_singlets
+        self.scaler = scaler
+        self.to_angstrom = unit_conversion_factor(length_unit, "angstrom")
+
+    def compute(
+        self,
+        predictions: Dict[str, TensorMap],
+        targets: Dict[str, TensorMap],
+        extra_data: Optional[Any] = None,
+        systems: Optional[List[System]] = None,
+    ) -> torch.Tensor:
+        """
+        Compute the field error of each system and reduce it.
+
+        :param predictions: mapping from target names to the predictions.
+        :param targets: mapping from target names to the reference targets.
+        :param extra_data: ignored for this loss.
+        :param systems: the systems of the batch, required.
+        :return: The reduced loss.
+        """
+        if systems is None:
+            raise RuntimeError(
+                f"the 'field_mse' loss on target '{self.target}' requires the "
+                "systems of the batch."
+            )
+        if any(bool(system.pbc.any()) for system in systems):
+            raise ValueError("the 'field_mse' loss only supports non-periodic systems.")
+        prediction, target = [
+            self.scaler.apply_scales(
+                systems,
+                {self.target: tensor[self.target]},
+                remove=False,
+                use_per_target_scales=True,
+                use_per_property_scales=False,
+            )[self.target]
+            for tensor in (predictions, targets)
+        ]
+        geometries = [
+            (system.types, system.positions * self.to_angstrom) for system in systems
+        ]
+        values = prediction.block(0).values
+        matrices = self.builder.compute_batch(geometries, values.device, values.dtype)
+        sizes = [matrix.shape[0] for matrix in matrices]
+
+        delta = flatten_coefficients(prediction, target)
+        if len(delta) != sum(sizes):
+            raise ValueError(
+                f"target '{self.target}' has {len(delta)} coefficients in this batch, "
+                f"and the '{self.builder.aux_basis}' auxiliary basis {sum(sizes)}. "
+                "Check that 'aux_basis' is the basis the dataset was fitted in."
+            )
+        deltas = torch.split(delta, sizes)
+        losses = [
+            _quadratic_form(delta, matrix)
+            for delta, matrix in zip(deltas, matrices, strict=True)
+        ]
+
+        if self.mask_zero_targets or self.sign_invariant_singlets:
+            references = torch.split(flatten_coefficients(target), sizes)
+        if self.sign_invariant_singlets:
+            for i, (reference, system) in enumerate(
+                zip(references, systems, strict=True)
+            ):
+                charge = torch.dot(
+                    integrals(self.builder.aux_basis, system.types).to(reference),
+                    reference,
+                )
+                if abs(float(charge)) < _SINGLET_TOLERANCE:
+                    # c_pred + c_ref = (c_pred - c_ref) + 2 c_ref
+                    flipped = _quadratic_form(deltas[i] + 2 * reference, matrices[i])
+                    losses[i] = torch.minimum(losses[i], flipped)
+
+        per_system = torch.stack(losses)
+        if self.mask_zero_targets:
+            keep = torch.stack([(reference != 0).any() for reference in references])
+            per_system = torch.where(keep, per_system, torch.zeros_like(per_system))
+
+        if self.reduction == "mean":
+            return per_system.mean()
+        elif self.reduction == "sum":
+            return per_system.sum()
+        elif self.reduction == "none":
+            return per_system
+        raise ValueError(f"unknown reduction '{self.reduction}'")
 
 
 class LossType(Enum):
@@ -1196,6 +1403,7 @@ class LossType(Enum):
     GAUSSIAN_NLL = ("gaussian_nll_ensemble", TensorMapGaussianNLLLoss)
     GAUSSIAN_CRPS = ("gaussian_crps_ensemble", TensorMapGaussianCRPSLoss)
     EMPIRICAL_CRPS = ("empirical_crps_ensemble", TensorMapEmpiricalCRPSLoss)
+    FIELD_MSE = ("field_mse", FieldMSELoss)
 
     def __init__(self, key: str, cls: Type[LossInterface]) -> None:
         self._key = key

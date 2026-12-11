@@ -1579,10 +1579,12 @@ class TestScaler(ScalerTests):
             scaler.model.scales["spherical"], expected_scales, rtol=1e-5, atol=1e-5
         )
 
+    @pytest.mark.parametrize("zero_type", [True, False])
     @pytest.mark.parametrize("missing_type", [True, False])
-    def test_spherical_per_atom_atomic_basis(self, batch_size, missing_type):
+    def test_spherical_per_atom_atomic_basis(self, batch_size, missing_type, zero_type):
         """Test the calculation of scaling weights for a multi-block per-atom
-        spherical target, expressed in an atomic basis."""
+        spherical target, expressed in an atomic basis, including an atomic type
+        whose coefficients are all zero."""
 
         systems = [
             System(
@@ -1645,9 +1647,10 @@ class TestScaler(ScalerTests):
             ),
             blocks=[
                 TensorBlock(
-                    values=torch.tensor([[1.0], [1.5]], dtype=torch.float64).reshape(
-                        -1, 1, 1
-                    ),
+                    values=torch.tensor(
+                        [[0.0], [0.0]] if zero_type else [[1.0], [1.5]],
+                        dtype=torch.float64,
+                    ).reshape(-1, 1, 1),
                     samples=Labels(
                         names=["system", "atom"],
                         values=torch.tensor([[1, 0], [1, 1]]),
@@ -1747,8 +1750,13 @@ class TestScaler(ScalerTests):
         )
 
         expected_scales = {
-            # L = 0, hydrogen.
-            (0, 1): (torch.tensor([1.0, 1.5]) ** 2).mean().sqrt(),
+            # L = 0, hydrogen; zero if its coefficients are, so that the model
+            # predicts zero for them.
+            (0, 1): (
+                torch.tensor(0.0)
+                if zero_type
+                else (torch.tensor([1.0, 1.5]) ** 2).mean().sqrt()
+            ),
             # L = 0, oxygen.
             (0, 8): (torch.tensor([1.0, 2.0]) ** 2).mean().sqrt(),
             # L = 1, oxygen.
@@ -1774,6 +1782,11 @@ class TestScaler(ScalerTests):
                 torch.arange(len(atomic_types)) != atom_type_index, 0
             ]
             torch.testing.assert_close(other_scales, torch.ones_like(other_scales))
+
+        # the trainers divide the targets by the per-target scales, which must not be
+        # zero even when the full scales are
+        for block in scaler.model.per_target_scales["spherical_atomic_basis"].blocks():
+            assert torch.all(block.values != 0.0)
 
     def test_rotation_invariance(self):
         """Test scaling weights for a multi-block spherical property."""
