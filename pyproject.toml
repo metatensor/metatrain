@@ -22,7 +22,7 @@ dependencies = [
     "typing_extensions", # For python < 3.12 typing.TypedDict has limited functionality
     "omegaconf >= 2.4.0",
     "tqdm",
-    "vesin >=0.6.1,<0.7",
+    "vesin >=0.7.0,<0.8",
 ]
 
 keywords = ["machine learning", "molecular modeling"]
