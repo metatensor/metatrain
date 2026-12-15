@@ -116,10 +116,19 @@ def model_update_v2_v3(checkpoint: dict, prefix: str = "") -> None:
         if f"{scaler_key}._mts_helper" in state_dict:
             continue
 
+        # The TensorMaps are cast to the dtype of `empty_tensor` when loading, and
+        # the dummy buffer tracks the model dtype. Both should match the dtype of
+        # the stored scales (usually float64) to avoid losing precision.
         dummy_buffer = state_dict[f"{prefix}dummy_buffer"]
-        empty_tensor = torch.zeros(
-            0, dtype=dummy_buffer.dtype, device=dummy_buffer.device
-        )
+        dtype = dummy_buffer.dtype
+        for target_name in checkpoint["model_data"]["dataset_info"].targets:
+            scales_key = f"{prefix}{target_name}_scaler_buffer"
+            if scales_key in state_dict:
+                dtype = mts.load_buffer(state_dict[scales_key]).block(0).values.dtype
+                break
+
+        state_dict[f"{prefix}dummy_buffer"] = dummy_buffer.to(dtype)
+        empty_tensor = torch.zeros(0, dtype=dtype, device=dummy_buffer.device)
 
         extra_state: dict[str, dict] = {
             "scales": {},

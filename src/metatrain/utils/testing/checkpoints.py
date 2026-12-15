@@ -10,10 +10,12 @@ import pytest
 import torch
 from omegaconf import OmegaConf
 
+from metatrain.composition import CompositionModel
 from metatrain.utils.abc import ModelInterface, TrainerInterface
 from metatrain.utils.hypers import init_with_defaults
 from metatrain.utils.io import model_from_checkpoint, trainer_from_checkpoint
 from metatrain.utils.loss import LossSpecification
+from metatrain.utils.wrapper import MetatrainModel
 
 from .architectures import ArchitectureTests
 
@@ -272,12 +274,13 @@ class CheckpointTests(ArchitectureTests):
     ) -> None:
         """
         Test that loading a checkpoint gives back a model with the same dtype for all
-        its floating point parameters and buffers, including the ones of the additive
-        models and scaler.
+        its floating point parameters, buffers and metatensor data.
 
         This test can fail if some sub-module is re-created with the default dtype when
         loading the checkpoint, and the values in the checkpoint are then copied into it
-        (casting them to the default dtype).
+        (casting them to the default dtype); or if an already loaded sub-module is moved
+        to the dtype of the model (for example by calling ``.to(dtype)`` on a wrapper
+        model after setting the wrapped model).
 
         :param context: The context in which to load the generated checkpoint.
         :param dtype: The dtype to convert the model to before saving it.
@@ -288,18 +291,21 @@ class CheckpointTests(ArchitectureTests):
             pytest.skip(f"{dtype} is not supported by this architecture")
 
         model = model.to(dtype)
+
+        # create a checkpoint with mixed dtype, using float64 for the composition
+        # models and scaler.
+        for module in model.modules():
+            if isinstance(module, MetatrainModel):
+                for additive_model in module.additive_models:
+                    if isinstance(additive_model, CompositionModel):
+                        additive_model.to(torch.float64)
+                if module.scaler is not None:
+                    module.scaler.to(torch.float64)
+
         loaded = model_from_checkpoint(model.get_checkpoint(), context)
 
-        expected = {
-            name: tensor.dtype
-            for name, tensor in [*model.named_parameters(), *model.named_buffers()]
-            if tensor.is_floating_point()
-        }
-        actual = {
-            name: tensor.dtype
-            for name, tensor in [*loaded.named_parameters(), *loaded.named_buffers()]
-            if tensor.is_floating_point()
-        }
+        expected = _floating_point_dtypes(model)
+        actual = _floating_point_dtypes(loaded)
         mismatches = {
             name: f"expected {expected[name]}, got {actual.get(name)}"
             for name in expected
@@ -347,3 +353,40 @@ class CheckpointTests(ArchitectureTests):
         )
         with pytest.raises(RuntimeError, match=match):
             cls.upgrade_checkpoint(checkpoint)
+
+
+def _floating_point_dtypes(model: torch.nn.Module) -> Dict[str, torch.dtype]:
+    """
+    Get the dtype of all floating point parameters, buffers and metatensor data in a
+    model.
+
+    Metatensor data is stored by metatensor-learn modules in ``_extra_state`` entries,
+    as ``(class name, buffer, dtype/device tensor)`` tuples, potentially nested in
+    dictionaries. The data is converted to the dtype of the last element of these
+    tuples when loading it.
+
+    :param model: The model to get the dtypes from.
+    :return: The dtypes, indexed by the name of the parameter, buffer or data.
+    """
+    dtypes = {
+        name: tensor.dtype
+        for name, tensor in [*model.named_parameters(), *model.named_buffers()]
+        if tensor.is_floating_point()
+    }
+
+    to_visit = [
+        (key, value)
+        for key, value in model.state_dict().items()
+        if key.endswith("_extra_state")
+    ]
+    while len(to_visit) > 0:
+        path, value = to_visit.pop()
+        if isinstance(value, dict):
+            to_visit.extend((f"{path}.{k}", v) for k, v in value.items())
+        elif isinstance(value, tuple) and value[0] in (
+            "metatensor.TensorMap",
+            "metatensor.TensorBlock",
+        ):
+            dtypes[path] = value[2].dtype
+
+    return dtypes

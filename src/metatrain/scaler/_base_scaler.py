@@ -715,10 +715,16 @@ class BaseScaler(nn.Module):
 
                 scaled_vals = output_block.values
 
-                # unsqueeze scales_block.values to make broadcasting work
-                # (components are missing in scales_block)
-                scales_block_values = scales_block.values
+                # The scales can be stored with a different dtype than the outputs
+                # (e.g. float64 scales from older checkpoints with a float32 model),
+                # so we convert them here without modifying the stored scales.
+                #
+                # FIXME: this should be removed once we have proper mixed-precision
+                # support in `MetatrainModel`.
+                scales_block_values = scales_block.values.to(dtype=scaled_vals.dtype)
                 for _ in range(scaled_vals.dim() - 2):
+                    # Unsqueeze to make broadcasting work (components are missing in
+                    # scales_block)
                     scales_block_values = scales_block_values.unsqueeze(1)
 
                 if self.sample_kinds[output_name] == "per_structure":

@@ -359,13 +359,13 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
 
         :return: An instance of :py:class:`metatomic.torch.MetatensorAtomisticModel`
         """
-        # Export all models, making sure that the additive models and scaler have
-        # the same dtype as the main model.
+        # Export all models
         core = self.core.export()
-        dtype = getattr(torch, core.capabilities().dtype)
-        additive_models = [model.to(dtype).export() for model in self.additive_models]
+        core_dtype = getattr(torch, core.capabilities().dtype)
+
+        additive_models = [model.export() for model in self.additive_models]
         if self.scaler is not None:
-            scaler = self.scaler.to(dtype).export()
+            scaler = self.scaler.export()
         else:
             scaler = None
 
@@ -403,7 +403,7 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
             core=core.module,
             additive_models=[model.module for model in additive_models],
             scaler=scaler.module if scaler is not None else None,  # type: ignore[arg-type]
-            extenders=[extender.to(dtype) for extender in self.extenders],
+            extenders=[extender.to(core_dtype) for extender in self.extenders],
             dataset_info=self.dataset_info,
         )
         # Some architectures have attributes that downstream code reads from the
@@ -441,7 +441,7 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
             interaction_range=interaction_range,
             length_unit=self.dataset_info.length_unit,
             supported_devices=supported_devices,
-            dtype=dtype_to_str(dtype),
+            dtype=dtype_to_str(core_dtype),
         )
 
         return AtomisticModel(to_export.eval(), exported_metadata, capabilities)
