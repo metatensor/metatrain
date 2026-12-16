@@ -10,7 +10,8 @@ authors = [{name = "metatrain developers"}]
 
 dependencies = [
     "ase",
-    "huggingface_hub",
+    "huggingface_hub >= 2.1.0",
+    "hf_xet",
     "numpy",
     "metatensor-learn >=0.6.2,<0.7",
     "metatensor-operations >=0.5.0,<0.6",
