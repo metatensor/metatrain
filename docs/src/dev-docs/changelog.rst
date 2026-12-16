@@ -126,6 +126,8 @@ Added
 Changed
 #######
 
+- Batches are now pinned when training on a CUDA device, so that transferring
+  them to the GPU can overlap computation.
 - LLPR calibrates one factor for each property of each block of the targets
   (#1286).
 - The last-layer features of MACE and SPACE have the keys and components of their
