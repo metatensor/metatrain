@@ -1,6 +1,9 @@
+import copy
+import warnings
+
 import torch
 
-from metatrain.utils.io import _ckpt_from_arch_ckpt
+from metatrain.utils.io import _ckpt_from_arch_ckpt, model_from_checkpoint
 
 
 def model_update_v1_v2(checkpoint: dict) -> None:
@@ -127,7 +130,8 @@ def model_update_v6_v7(checkpoint: dict) -> None:
     for each block of features, one multiplier for each property of each block of the
     target, and one ensemble layer for each block. The ensemble weights no longer
     include the multipliers, which are applied to the deviations of the members
-    instead.
+    instead. The uncertainties now get the scales of the wrapped model, which the
+    multipliers of per-structure targets included until v6.
 
     :param checkpoint: The checkpoint to update.
     """
@@ -139,6 +143,9 @@ def model_update_v6_v7(checkpoint: dict) -> None:
 
     dataset_info = checkpoint["wrapped_model_checkpoint"]["dataset_info"]
     targets = {uncertainty_name(name): name for name in dataset_info.targets}
+    scaler = model_from_checkpoint(
+        copy.deepcopy(checkpoint["wrapped_model_checkpoint"]), "export"
+    ).scaler
     for state_dict_name in ("model_state_dict", "best_model_state_dict"):
         state_dict = checkpoint[state_dict_name]
         if state_dict is None:
@@ -153,9 +160,24 @@ def model_update_v6_v7(checkpoint: dict) -> None:
                 name = targets[key[len("multiplier_") :]]
                 layout = dataset_info.targets[name].layout
                 num_properties = sum(len(block.properties) for block in layout.blocks())
-                new_state_dict[f"targets.{name}.multipliers"] = value.expand(
-                    num_properties
-                ).clone()
+                multipliers = value.expand(num_properties).clone()
+                if scaler is not None and name in scaler.model.sample_kinds:
+                    scales = scaler.model.scales[name]
+                    if scaler.model.sample_kinds[name] == "per_structure":
+                        multipliers /= torch.cat(
+                            [
+                                scales.block(block_key).values[0]
+                                for block_key in layout.keys
+                            ]
+                        ).to(multipliers)
+                    elif any((block.values != 1).any() for block in scales.blocks()):
+                        warnings.warn(
+                            f"the uncertainty of the per-atom target '{name}' in this "
+                            "LLPR checkpoint from before version 7 is no longer "
+                            "calibrated: recalibrate the LLPR model if you need it.",
+                            stacklevel=2,
+                        )
+                new_state_dict[f"targets.{name}.multipliers"] = multipliers
             elif key.startswith("llpr_ensemble_layers."):
                 name, parameter = key[len("llpr_ensemble_layers.") :].rsplit(".", 1)
                 multiplier = state_dict[f"multiplier_{uncertainty_name(name)}"]

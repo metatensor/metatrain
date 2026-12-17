@@ -1,3 +1,4 @@
+import gzip
 import shutil
 import subprocess
 import urllib.request
@@ -12,6 +13,7 @@ from metatomic.torch import ModelEvaluationOptions, ModelOutput, load_atomistic_
 from metatomic_ase import MetatomicCalculator
 
 from metatrain.utils.data import DiskDataset
+from metatrain.utils.io import model_from_checkpoint
 from metatrain.utils.neighbor_lists import get_system_with_neighbor_lists
 
 from . import SPHERICAL_DISK_DATASET_PATH
@@ -153,6 +155,28 @@ def test_with_old_llpr_checkpoint(monkeypatch, tmp_path):
     # 4. Fine-tune the PET-MAD model through the LLPR wrapper:
     command = ["mtt", "train", "options-pet-ft.yaml"]
     subprocess.check_call(command)
+
+
+def test_old_checkpoint_keeps_its_uncertainties():
+    """
+    Check the uncertainty and ensemble of a v6 checkpoint against the values given by
+    metatrain before LLPR v7.
+    """
+    with gzip.open(HERE / "checkpoints" / "model-v6_trainer-v7.ckpt.gz") as fd:
+        checkpoint = torch.load(fd, weights_only=False)
+    model = model_from_checkpoint(checkpoint, "export").eval().export()
+    structure = ase.io.read(HERE / "qm9_reduced_100.xyz", index=0)
+    outputs = MetatomicCalculator(model).run_model(
+        [structure],
+        {
+            "energy_uncertainty": ModelOutput(sample_kind="system"),
+            "energy_ensemble": ModelOutput(sample_kind="system"),
+        },
+    )
+    uncertainty = outputs["energy_uncertainty"].block().values.item()
+    ensemble = outputs["energy_ensemble"].block().values.std().item()
+    assert uncertainty == pytest.approx(205.73218, rel=1e-5)
+    assert ensemble == pytest.approx(167.22754, rel=1e-5)
 
 
 def check_exported_model_predictions(
