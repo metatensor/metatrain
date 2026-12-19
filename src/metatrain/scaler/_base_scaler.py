@@ -534,16 +534,17 @@ class BaseScaler(nn.Module):
                     self.scales[target_name][key].values[:] = scales_vals
                     self.per_target_scales[target_name][key].values[:] = scales_vals
 
-        # NaNs can arise if a target has zero samples in the training data, so we set
-        # the scale to 1.0 to avoid issues during training.
+        # NaNs arise if a target has no samples in the training data, and zeros if all
+        # its samples are zero, so we set the scale to 1.0 to avoid dividing by zero
+        # during training.
         for target_name in targets_to_fit:
             for key in self.scales[target_name].keys:
-                self.scales[target_name][key].values[:] = torch.nan_to_num(
-                    self.scales[target_name][key].values, nan=1.0
-                )
-                self.per_target_scales[target_name][key].values[:] = torch.nan_to_num(
-                    self.per_target_scales[target_name][key].values, nan=1.0
-                )
+                for scales in (
+                    self.scales[target_name][key].values,
+                    self.per_target_scales[target_name][key].values,
+                ):
+                    scales[:] = torch.nan_to_num(scales, nan=1.0)
+                    scales[scales == 0.0] = 1.0
 
     def fit_per_property(
         self,
