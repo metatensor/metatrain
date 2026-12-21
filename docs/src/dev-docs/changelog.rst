@@ -27,6 +27,21 @@ Unreleased
 Fixed
 #####
 
+Added
+#####
+
+Changed
+#######
+
+Removed
+#######
+
+Version 2026.5 - 2026-12-21
+-----------------------------
+
+Fixed
+#####
+
 - Uncertainties and ensembles of LLPR checkpoints from before version 7 are no longer
   multiplied a second time by the scales of the wrapped model (#1376).
 - Targets whose values are all zero for an atomic type, such as spin densities of
