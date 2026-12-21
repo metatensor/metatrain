@@ -122,3 +122,16 @@ class ExtenderInterface(torch.nn.Module, Generic[HypersType], metaclass=ABCMeta)
 
         :return: A dictionary containing the state of the extender.
         """
+
+    def remove_output(self, target_name: str) -> None:
+        """
+        Remove a previously registered output target from the extender.
+
+        For extenders that don't support removing outputs, the default
+        implementation raises ``NotImplementedError``.
+
+        :param target_name: Name of the target to remove.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} does not support removing an output."
+        )

@@ -354,6 +354,46 @@ class IntensiveGap(ExtenderInterface[Hypers]):
         extender.load_state_dict(checkpoint["model_state_dict"])
         return extender
 
+    def remove_output(self, target_name: str) -> None:
+        """
+        Remove the specified output from the extender.
+
+        :param target_name: Name of the output to remove.
+        """
+        if target_name not in self.out_targets:
+            raise ValueError(
+                f"Cannot remove output {target_name} because it is not supported "
+                f"by this extender. Supported outputs are: "
+                f"{list(self.supported_outputs().keys())}"
+            )
+
+        info = self.out_targets[target_name].layout.info()
+        bottom_name = info["bottom_name"]
+        top_name = info["top_name"]
+
+        del self._input_target_infos[bottom_name]
+        del self._input_target_infos[top_name]
+        del self.out_targets[target_name]
+        del self._block_shapes[target_name]
+
+        # Update the hypers to remove the output
+        out_index = 0
+        if isinstance(self.hypers["outputs"], list):
+            out_index = self.hypers["outputs"].index(target_name)
+            self.hypers["outputs"].pop(out_index)
+        else:
+            if self.hypers["outputs"] == target_name:
+                self.hypers["outputs"] = []
+        # Also remove the corresponding inputs (if they are there)
+        if (
+            isinstance(self.hypers["outputs"], list)
+            and self.hypers["inputs"] is not None
+        ):
+            assert isinstance(self.hypers["inputs"], list)
+            self.hypers["inputs"].pop(out_index)
+        else:
+            self.hypers["inputs"] = None
+
 
 def _check_compatible_target_infos(
     target_info1: TargetInfo, target_info2: TargetInfo

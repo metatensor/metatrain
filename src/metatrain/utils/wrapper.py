@@ -1,4 +1,3 @@
-import copy
 from collections.abc import Mapping
 from typing import Any, Dict, Generic, List, Optional
 
@@ -638,62 +637,35 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
         Remove a previously registered output target.
 
         Used to drop targets whose heads are no longer meaningful after a
-        backbone-altering fine-tuning run (``full``/``lora``). An output produced by
-        an extender is removed from the extender, together with the inputs that no
-        other output needs.
+        backbone-altering fine-tuning run (``full``/``lora``).
 
         :param target_name: Name of the target to remove.
         """
-        indices = [
-            i
-            for i, extender in enumerate(self.extenders)
-            if target_name in extender.supported_outputs()
-        ]
-        if len(indices) == 0:
-            self.core.remove_output(target_name)
-        else:
-            index = indices[0]
-            extender = self.extenders[index]
-            output = extender.supported_outputs()[target_name].to_model_output()
-            inputs = list(extender.requested_extender_inputs({target_name: output}))
-
-            # extenders are rebuilt from their hypers, so drop the output there
-            hypers = copy.deepcopy(extender.hypers)
-            outputs = hypers["outputs"]
-            outputs = [outputs] if isinstance(outputs, str) else list(outputs)
-            position = outputs.index(target_name)
-            if len(outputs) == 1:
-                del self.extenders[index]
-            else:
-                hypers["outputs"] = outputs[:position] + outputs[position + 1 :]
-                if hypers.get("inputs") is not None:
-                    extender_inputs = list(hypers["inputs"])
-                    hypers["inputs"] = (
-                        extender_inputs[:position] + extender_inputs[position + 1 :]
-                    )
-                new_extender = type(extender)(hypers, extender.dataset_info)
-                state_dict = extender.state_dict()
-                new_extender.load_state_dict(
-                    {k: state_dict[k] for k in new_extender.state_dict()}
+        # If the target is handled by an extender, ask the extender to
+        # remove the output, and record which extender inputs are no
+        # longer needed.
+        removed_extender_inputs = set()
+        for extender in self.extenders:
+            extender_outs = extender.supported_outputs()
+            if target_name in extender_outs:
+                extender_inputs = extender.requested_extender_inputs()
+                extender.remove_output(target_name)
+                new_extender_inputs = extender.requested_extender_inputs()
+                removed_extender_inputs.update(
+                    set(extender_inputs) - set(new_extender_inputs)
                 )
-                self.extenders[index] = new_extender
 
-            needed = self._get_requested_extender_inputs(
-                {
-                    name: info.to_model_output()
-                    for other in self.extenders
-                    for name, info in other.supported_outputs().items()
-                }
-            )
-            internal_targets = self.internal_dataset_info().targets
-            for name in inputs:
-                if (
-                    name not in needed
-                    and name not in self.dataset_info.targets
-                    and name in internal_targets
-                ):
-                    self.remove_output(name)
+        # If some requested input is no longer required, remove it
+        # (it might be another extender who was handling the target,
+        # or it might be the core)
+        for removed_input in removed_extender_inputs:
+            self.remove_output(removed_input)
 
+        # If the target is handled by the core, ask the core to remove it.
+        if target_name in self.core.supported_outputs():
+            self.core.remove_output(target_name)
+
+        # Then, ask the additive models and scaler to remove it if they support it.
         for additive_model in self.additive_models:
             if target_name in additive_model.supported_outputs():
                 additive_model.remove_output(target_name)
@@ -701,6 +673,8 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
         if self.scaler is not None and target_name in self.scaler.supported_outputs():
             self.scaler.remove_output(target_name)
 
+        # Finally, remove the target from the wrapper's dataset_info.
+        # At this point there is no longer any trace of the target or its dependencies!
         self.dataset_info.targets.pop(target_name, None)
 
     def _get_requested_extender_inputs(
