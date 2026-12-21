@@ -31,6 +31,7 @@ from ..utils.data import (
     load_indices,
 )
 from ..utils.data.dataset import _save_indices, _train_test_random_split
+from ..utils.data.legacy_names import rename_deprecated_target_options
 from ..utils.devices import pick_devices
 from ..utils.distributed.logging import is_main_process
 from ..utils.errors import ArchitectureError, OutOfMemoryError
@@ -292,6 +293,11 @@ def train_model(
     ###########################
     # MERGE OPTIONS ###########
     ###########################
+
+    # Options keyed by target name get the renames of the dataset config. This runs
+    # before `input_options` is copied, which gives the model hypers checked against
+    # the checkpoint on restart.
+    rename_deprecated_target_options(options["architecture"])
 
     input_options = copy.deepcopy(options)
     options = OmegaConf.merge(

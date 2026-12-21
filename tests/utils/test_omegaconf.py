@@ -970,6 +970,36 @@ def test_check_dataset_options_extra_data_unit(list_conf):
         check_dataset_options(list_conf)
 
 
+def test_rename_deprecated_non_conservative_forces():
+    """Old fine-tuning configs still name the target ``non_conservative_forces``."""
+    targets = OmegaConf.create(
+        {"non_conservative_forces": {"quantity": "force", "unit": "eV/A"}}
+    )
+    with pytest.warns(
+        DeprecationWarning, match="'non_conservative_forces' target name is deprecated"
+    ):
+        renamed = omegaconf._rename_deprecated_target_names(targets)
+
+    assert "non_conservative_forces" not in renamed
+    assert "non_conservative_force" in renamed
+
+
+def test_rename_deprecated_target_names_keeps_variant():
+    """A variant of a deprecated name is renamed, and keeps its suffix"""
+    targets = OmegaConf.create(
+        {"non_conservative_forces/dft": {"unit": "eV/A"}, "energy/dft": {"unit": "eV"}}
+    )
+    per_structure_targets = OmegaConf.create(["non_conservative_forces/dft"])
+    match = "'non_conservative_forces/dft' target name is deprecated"
+    with pytest.warns(DeprecationWarning, match=match):
+        omegaconf._rename_deprecated_target_names(targets)
+    with pytest.warns(DeprecationWarning, match=match):
+        omegaconf._rename_deprecated_target_names(per_structure_targets)
+
+    assert list(targets) == ["energy/dft", "non_conservative_force/dft"]
+    assert list(per_structure_targets) == ["non_conservative_force/dft"]
+
+
 def test_rename_deprecated_target_names_renames_with_warning():
     """Plural target keys are renamed to singular form with a DeprecationWarning"""
     targets = OmegaConf.create({"momenta": {"unit": "eV"}, "energy": {"unit": "eV"}})
