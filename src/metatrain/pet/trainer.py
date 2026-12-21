@@ -65,7 +65,8 @@ def get_scheduler(
     steps_per_epoch: int,
 ) -> LambdaLR:
     """
-    Get a CosineAnnealing learning-rate scheduler with warmup
+    Get a CosineAnnealing learning-rate scheduler with warmup, optionally holding
+    the base learning rate for a fraction of the steps before the annealing
 
     :param optimizer: The optimizer for which to create the scheduler.
     :param train_hypers: The training hyperparameters.
@@ -74,16 +75,19 @@ def get_scheduler(
     """
     total_steps = train_hypers["num_epochs"] * steps_per_epoch
     warmup_steps = int(train_hypers["warmup_fraction"] * total_steps)
+    decay_start = warmup_steps + int(train_hypers["hold_fraction"] * total_steps)
     min_lr_ratio = 0.0  # hardcoded for now, could be made configurable in the future
 
     def lr_lambda(current_step: int) -> float:
         if current_step < warmup_steps:
             # Linear warmup
             return float(current_step) / float(max(1, warmup_steps))
+        elif current_step < decay_start:
+            return 1.0
         else:
             # Cosine decay
-            progress = (current_step - warmup_steps) / float(
-                max(1, total_steps - warmup_steps)
+            progress = (current_step - decay_start) / float(
+                max(1, total_steps - decay_start)
             )
             cosine_decay = 0.5 * (1.0 + math.cos(math.pi * progress))
             return min_lr_ratio + (1.0 - min_lr_ratio) * cosine_decay
@@ -93,7 +97,7 @@ def get_scheduler(
 
 
 class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
-    __checkpoint_version__ = 16
+    __checkpoint_version__ = 17
 
     has_new_targets: bool
     _stale_finetune_targets: list[str]
@@ -529,7 +533,13 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
 
         # Create a loss function:
         loss_hypers = cast(Dict[str, LossSpecification], self.hypers["loss"])  # mypy
-        loss_fn = LossAggregator(targets=train_targets, config=loss_hypers)
+        unwrapped = model.module if is_distributed else model
+        loss_fn = LossAggregator(
+            targets=train_targets,
+            config=loss_hypers,
+            scaler=unwrapped.scaler,
+            length_unit=unwrapped.dataset_info.length_unit,
+        )
         logging.info("Using the following loss functions:")
         for name, info in loss_fn.metadata.items():
             logging.info(f"{name}:")
@@ -631,7 +641,7 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
                     use_per_property_scales=True,
                 )
 
-                train_loss_batch = loss_fn(predictions, targets, extra_data)
+                train_loss_batch = loss_fn(predictions, targets, extra_data, systems)
 
                 if is_distributed:
                     # make sure all parameters contribute to the gradient calculation
@@ -753,7 +763,7 @@ class Trainer(TrainerInterface[TrainerHypers, ModelHypers]):
                         use_per_property_scales=True,
                     )
 
-                    val_loss_batch = loss_fn(predictions, targets, extra_data)
+                    val_loss_batch = loss_fn(predictions, targets, extra_data, systems)
 
                     if is_distributed:
                         # sum the loss over all processes
