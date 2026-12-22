@@ -641,8 +641,43 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
 
         :param target_name: Name of the target to remove.
         """
-        self.core.remove_output(target_name)
+        # If the target is handled by an extender, ask the extender to
+        # remove the output, and record which extender inputs are no
+        # longer needed.
+        to_remove = set()
+        for extender in self.extenders:
+            extender_outs = extender.supported_outputs()
+            if target_name in extender_outs:
+                extender_inputs = set(extender.requested_extender_inputs())
+                extender.remove_output(target_name)
+                new_extender_inputs = extender.requested_extender_inputs()
+                to_remove.update(extender_inputs - set(new_extender_inputs))
 
+        # Drop the extenders that have become useless
+        self.extenders = torch.nn.ModuleList(
+            [e for e in self.extenders if e.does_something()]
+        )
+
+        # Make sure that we don't remove:
+        # (1) Things that are targets. We have no way of knowing if the
+        #     user still wants them.
+        # (2) Things that are requested by other extenders.
+        # Still, we can't be 100% sure that we are not removing something that the
+        # user still wants.
+        # See https://github.com/metatensor/metatrain/pull/1360#issuecomment-7947002459
+        to_remove -= set(self.dataset_info.targets)
+        for extender in self.extenders:
+            to_remove -= set(extender.requested_extender_inputs())
+
+        # Remove everything that we have deemed outdated.
+        for input_name in to_remove:
+            self.remove_output(input_name)
+
+        # If the target is handled by the core, ask the core to remove it.
+        if target_name in self.core.supported_outputs():
+            self.core.remove_output(target_name)
+
+        # Then, ask the additive models and scaler to remove it if they support it.
         for additive_model in self.additive_models:
             if target_name in additive_model.supported_outputs():
                 additive_model.remove_output(target_name)
@@ -650,6 +685,8 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
         if self.scaler is not None and target_name in self.scaler.supported_outputs():
             self.scaler.remove_output(target_name)
 
+        # Finally, remove the target from the wrapper's dataset_info.
+        # At this point there is no longer any trace of the target or its dependencies!
         self.dataset_info.targets.pop(target_name, None)
 
     def _get_requested_extender_inputs(

@@ -486,6 +486,43 @@ class TensorBasis(ExtenderInterface[Hypers]):
         extender.to(dtype).load_state_dict(model_state_dict)
         return extender
 
+    def remove_output(self, target_name: str) -> None:
+        """
+        Remove the specified output from the extender.
+
+        :param target_name: Name of the output to remove.
+        """
+        if target_name not in self.out_targets:
+            raise ValueError(
+                f"Cannot remove output {target_name} because it is not supported "
+                f"by this extender. Supported outputs are: "
+                f"{list(self.supported_outputs().keys())}"
+            )
+
+        in_name = self._out_to_input_name.pop(target_name)
+        del self.out_targets[target_name]
+        del self.basis_calculators[target_name]
+        del self._num_properties[target_name]
+        self._cartesian_rank.pop(target_name, None)
+
+        # Remove the input, unless another output also uses it
+        if in_name not in self._out_to_input_name.values():
+            del self._input_target_infos[in_name]
+
+        # Update the hypers to remove the output
+        outputs = self.hypers["outputs"]
+        assert outputs is not None
+        if isinstance(outputs, str):
+            outputs = [outputs]
+        out_index = outputs.index(target_name)
+        self.hypers["outputs"] = outputs[:out_index] + outputs[out_index + 1 :]
+        # Also remove the corresponding input (if it is there)
+        inputs = self.hypers["inputs"]
+        if isinstance(inputs, str):
+            inputs = [inputs]
+        if inputs is not None:
+            self.hypers["inputs"] = inputs[:out_index] + inputs[out_index + 1 :]
+
 
 def _check_compatible_target_infos(
     target_info1: TargetInfo, target_info2: TargetInfo
