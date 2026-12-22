@@ -268,6 +268,11 @@ _MODEL_REGISTRY = {
     "flashmd_position_additive": (
         "metatrain.experimental.flashmd.modules.additive.PositionAdditive"
     ),
+    # MACE was moved from an experimental architecture to a stable one,
+    # we make sure that old checkpoints can still be loaded by
+    # registering the model class here. Maybe there's a better way to
+    # do this, so it can be changed in the future.
+    "experimental.mace": "metatrain.mace.model.__model__",
 }
 
 
