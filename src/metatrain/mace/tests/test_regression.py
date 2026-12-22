@@ -7,7 +7,7 @@ import torch
 from metatomic.torch import ModelOutput
 from omegaconf import OmegaConf
 
-from metatrain.experimental.mace import Trainer
+from metatrain.mace import Trainer
 from metatrain.utils.data import DatasetInfo, get_dataset
 from metatrain.utils.hypers import init_with_defaults
 from metatrain.utils.loss import LossSpecification

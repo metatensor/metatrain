@@ -1,6 +1,6 @@
 from e3nn import o3
 
-from metatrain.experimental.mace.utils.mts import get_e3nn_mts_layout
+from metatrain.mace.utils.mts import get_e3nn_mts_layout
 
 
 def test_layout_property_name_drops_variant_and_prefix():

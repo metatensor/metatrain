@@ -221,6 +221,7 @@ def model_from_checkpoint(
         architecture_name = checkpoint["architecture_name"]
     else:
         architecture_name = checkpoint["core"]["architecture_name"]
+    architecture_name = _RENAMED_ARCHITECTURES.get(architecture_name, architecture_name)
 
     known_archs = find_all_architectures()
     if architecture_name not in known_archs:
@@ -262,6 +263,10 @@ def model_from_checkpoint(
     )
 
 
+_RENAMED_ARCHITECTURES = {
+    "experimental.mace": "mace",
+}
+
 # Registry of models that do not belong to an architecture.
 _MODEL_REGISTRY = {
     "zbl": "metatrain.utils.additive.zbl.ZBL",
@@ -277,6 +282,9 @@ def _find_model_class(architecture_name: str) -> Any:
         module = import_module(module_path)
         return getattr(module, class_name)
     else:
+        architecture_name = _RENAMED_ARCHITECTURES.get(
+            architecture_name, architecture_name
+        )
         architecture = import_architecture(architecture_name)
         return architecture.__model__
 
@@ -330,7 +338,7 @@ _mtt_model_versions = {
     "soap_bpnn": (10, 12),
     "composition": (1, 3),
     "scaler": (1, 2),
-    "experimental.mace": (5, 4),
+    "mace": (5, 4),
     "experimental.dpa3": (4, 3),
     "experimental.space": (4, 4),
     "experimental.flashmd": (6, 7),
@@ -352,6 +360,7 @@ def _ckpt_from_arch_ckpt(checkpoint: dict) -> dict:
     :return: The converted checkpoint that can be loaded by MetatrainModel.
     """
     architecture_name = checkpoint["architecture_name"]
+    architecture_name = _RENAMED_ARCHITECTURES.get(architecture_name, architecture_name)
     architecture = import_architecture(architecture_name)
 
     model_cls = architecture.__model__
@@ -503,6 +512,9 @@ def upgrade_checkpoint(checkpoint: dict) -> dict:
     if isinstance(checkpoint, dict) and "architecture_name" in checkpoint:
         # Upgrade this checkpoint.
         architecture_name = checkpoint["architecture_name"]
+        architecture_name = _RENAMED_ARCHITECTURES.get(
+            architecture_name, architecture_name
+        )
 
         known_archs = find_all_architectures() + list(_MODEL_REGISTRY.keys())
         if architecture_name not in known_archs:
@@ -630,6 +642,7 @@ def trainer_from_checkpoint(
         checkpoint = _ckpt_from_arch_ckpt(checkpoint)
 
     architecture_name = checkpoint["core"]["architecture_name"]
+    architecture_name = _RENAMED_ARCHITECTURES.get(architecture_name, architecture_name)
 
     if architecture_name not in find_all_architectures():
         raise ValueError(
