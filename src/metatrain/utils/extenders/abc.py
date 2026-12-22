@@ -135,3 +135,20 @@ class ExtenderInterface(torch.nn.Module, Generic[HypersType], metaclass=ABCMeta)
         raise NotImplementedError(
             f"{type(self).__name__} does not support removing an output."
         )
+
+    def does_something(self) -> bool:
+        """
+        Check if the extender is still doing something.
+
+        This is mainly used to determine whether an extender can
+        be dropped from MetatrainModel.
+
+        By default, this method checks if the extender has any supported
+        outputs, but extenders can override this method. I.e. there might
+        be extenders that don't return outputs but do other things like
+        writing to a file.
+
+        :return: ``True`` if the extender is still doing something, ``False``
+            otherwise.
+        """
+        return len(self.supported_outputs()) > 0

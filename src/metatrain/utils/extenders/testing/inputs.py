@@ -8,6 +8,12 @@ from .extender import ExtenderTests
 
 
 class InputTests(ExtenderTests):
+    supports_remove_output: bool = True
+    """Whether the extender supports removing outputs."""
+    useful_if_no_outputs: bool = False
+    """Whether the extender does something useful even if
+    it has no outputs."""
+
     def test_only_output(self, dataset_info: DatasetInfo, targets: dict) -> None:
 
         input = None
@@ -197,3 +203,49 @@ class InputTests(ExtenderTests):
                 f"The supported outputs are not as expected. "
                 f"Expected: {set(expected_outputs)}, Got: {set(supported_outputs)}"
             )
+
+    def test_remove_output(self, dataset_info: DatasetInfo, targets: dict) -> None:
+
+        if not self.supports_remove_output:
+            pytest.skip(
+                f"{self.extender_cls.__name__} does not support removing outputs."
+            )
+
+        input = None
+        output = targets
+
+        hypers, expected_inputs, expected_outputs = self.build_hypers(
+            input=input, output=output
+        )
+
+        extender = self.extender_cls(hypers, dataset_info)
+
+        assert expected_outputs[0] in extender.supported_outputs()
+        extender.remove_output(expected_outputs[0])
+        assert expected_outputs[0] not in extender.supported_outputs()
+
+    def test_remove_all_outputs(self, dataset_info: DatasetInfo, targets: dict) -> None:
+
+        if not self.supports_remove_output:
+            pytest.skip(
+                f"{self.extender_cls.__name__} does not support removing outputs."
+            )
+
+        input = None
+        output = targets
+
+        hypers, expected_inputs, expected_outputs = self.build_hypers(
+            input=input, output=output
+        )
+
+        extender = self.extender_cls(hypers, dataset_info)
+
+        for output_name in expected_outputs:
+            assert output_name in extender.supported_outputs()
+            extender.remove_output(output_name)
+
+        assert len(extender.supported_outputs()) == 0
+
+        if not self.useful_if_no_outputs:
+            assert len(extender.requested_extender_inputs()) == 0
+            assert not extender.does_something()

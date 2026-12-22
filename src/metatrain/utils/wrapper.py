@@ -644,35 +644,34 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
         # If the target is handled by an extender, ask the extender to
         # remove the output, and record which extender inputs are no
         # longer needed.
-        removed_extender_inputs = set()
+        to_remove = set()
         for extender in self.extenders:
             extender_outs = extender.supported_outputs()
             if target_name in extender_outs:
-                # Copy the names: extenders may return their internal dictionary,
-                # which remove_output modifies.
                 extender_inputs = set(extender.requested_extender_inputs())
                 extender.remove_output(target_name)
                 new_extender_inputs = extender.requested_extender_inputs()
-                removed_extender_inputs.update(
-                    extender_inputs - set(new_extender_inputs)
-                )
+                to_remove.update(extender_inputs - set(new_extender_inputs))
 
-        # Drop the extenders that have no outputs left.
+        # Drop the extenders that have become useless
         self.extenders = torch.nn.ModuleList(
-            [e for e in self.extenders if len(e.supported_outputs()) > 0]
+            [e for e in self.extenders if e.does_something()]
         )
 
-        # Inputs that are targets or are still requested by an extender are
-        # still needed.
-        needed_inputs = set(self.dataset_info.targets)
+        # Make sure that we don't remove:
+        # (1) Things that are targets. We have no way of knowing if the
+        #     user still wants them.
+        # (2) Things that are requested by other extenders.
+        # Still, we can't be 100% sure that we are not removing something that the
+        # user still wants.
+        # See https://github.com/metatensor/metatrain/pull/1360#issuecomment-7947002459
+        to_remove -= set(self.dataset_info.targets)
         for extender in self.extenders:
-            needed_inputs.update(extender.requested_extender_inputs())
+            to_remove -= set(extender.requested_extender_inputs())
 
-        # If some requested input is no longer required, remove it
-        # (it might be another extender who was handling the target,
-        # or it might be the core)
-        for removed_input in removed_extender_inputs - needed_inputs:
-            self.remove_output(removed_input)
+        # Remove everything that we have deemed outdated.
+        for target_name in to_remove:
+            self.remove_output(target_name)
 
         # If the target is handled by the core, ask the core to remove it.
         if target_name in self.core.supported_outputs():

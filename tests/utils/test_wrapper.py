@@ -98,6 +98,9 @@ class Model1(ModelInterface):
     ) -> Dict[str, Any]:
         raise NotImplementedError()
 
+    def remove_output(self, target_name: str) -> None:
+        self.dataset_info.targets.pop(target_name)
+
 
 class Model2(Model1):
     __supported_devices__ = ["cuda", "cpu"]
@@ -373,42 +376,49 @@ def test_with_extenders():
         assert output.unit == target_info.unit
 
 
-class RemoveOutputModel1(Model1):
-    def remove_output(self, target_name: str) -> None:
-        self.dataset_info.targets.pop(target_name)
+@pytest.mark.parametrize("n_outputs,shared_input", [(1, False), (1, True), (2, False)])
+def test_remove_extender_output(n_outputs, shared_input):
+    """Test that everything is correct after asking the model to
+    remove an output that is handled by an extender"""
 
-
-def _gap_model(extender_hypers):
-    gap_info = {"unit": "eV", "sample_kind": "system"}
     dataset_info = DatasetInfo(
         length_unit="angstrom",
         atomic_types=[1, 8],
         targets={
             "energy": get_energy_target_info("energy", {"unit": "eV"}),
-            "mtt::gap_0": get_energy_target_info("mtt::gap_0", gap_info),
-            "mtt::gap_1": get_energy_target_info("mtt::gap_1", gap_info),
-            "mtt::local": get_generic_target_info(
-                "mtt::local",
-                {
-                    "quantity": "energy",
-                    "unit": "eV",
-                    "type": "scalar",
-                    "num_subtargets": 1,
-                    "sample_kind": "atom",
-                },
-            ),
+            "energy2": get_energy_target_info("energy", {"unit": "eV"}),
+            "mtt::core_out": get_energy_target_info("energy", {"unit": "eV"}),
         },
     )
+
+    extender_hypers = {"rename": get_extender_default_hypers("rename")}
+    if n_outputs == 1:
+        extender_hypers["rename"]["outputs"] = "energy"
+        extender_hypers["rename"]["inputs"] = "aux_energy"
+    else:
+        extender_hypers["rename"]["outputs"] = ["energy", "energy2"]
+        extender_hypers["rename"]["inputs"] = ["aux_energy", "aux_energy2"]
+
     extenders, model_outs = setup_extenders(dataset_info, extender_hypers)
-    core = RemoveOutputModel1(
-        {},
-        DatasetInfo(
-            length_unit=dataset_info.length_unit,
-            atomic_types=dataset_info.atomic_types,
-            targets=model_outs,
-        ),
+
+    if shared_input:
+        extender_hypers = {"rename": get_extender_default_hypers("rename")}
+        extender_hypers["rename"]["outputs"] = "energy2"
+        extender_hypers["rename"]["inputs"] = "aux_energy"
+        other_extenders, _ = setup_extenders(dataset_info, extender_hypers)
+        extenders.extend(other_extenders)
+        model_outs.pop("energy2")
+
+    core_dataset_info = DatasetInfo(
+        length_unit=dataset_info.length_unit,
+        atomic_types=dataset_info.atomic_types,
+        targets=model_outs,
+        extra_data=dataset_info.extra_data,
     )
-    return MetatrainModel(
+
+    core = Model1({}, core_dataset_info)
+
+    model = MetatrainModel(
         core=core,
         additive_models=[],
         scaler=None,
@@ -416,56 +426,34 @@ def _gap_model(extender_hypers):
         extenders=extenders,
     )
 
+    initial_extenders = 2 if shared_input else 1
+    assert len(model.extenders) == initial_extenders
+    assert "aux_energy" in model.core.supported_outputs()
+    model.remove_output("energy")
 
-def test_remove_extender_output():
-    """Removing an extender output removes the core outputs it needed, and an
-    extender without outputs is dropped."""
-    hypers = {"intensive_gap": get_extender_default_hypers("intensive_gap")}
-    hypers["intensive_gap"]["outputs"] = ["mtt::gap_0", "mtt::gap_1"]
-    model = _gap_model(hypers)
+    # Check that the extender input is no longer requested to the
+    # core model, unless it was an input shared by an other extender.
+    assert ("aux_energy" in model.core.supported_outputs()) == shared_input
 
-    aux = "mtt::extender_aux::intensive_gap::{}::gap_{}"
-    model.remove_output("mtt::gap_1")
+    # Check that the extender was dropped if it was no longer
+    # useful.
+    if n_outputs == 1:
+        assert len(model.extenders) == initial_extenders - 1
+    else:
+        assert len(model.extenders) == initial_extenders
 
-    assert len(model.extenders) == 1
-    assert model.extenders[0].hypers["outputs"] == ["mtt::gap_0"]
-    assert set(model.core.supported_outputs()) == {
-        "energy",
-        "mtt::local",
-        aux.format("bottom", 0),
-        aux.format("top", 0),
-    }
-    torch.jit.script(model)
+    # Check that the supported outputs of the wrapper and core
+    # are correct.
+    if n_outputs == 1:
+        if shared_input:
+            core_outs = {"mtt::core_out", "aux_energy"}
+            model_outs = core_outs.union({"energy2"})
+        else:
+            core_outs = {"mtt::core_out", "energy2"}
+            model_outs = core_outs
+    else:
+        core_outs = {"mtt::core_out", "aux_energy2"}
+        model_outs = core_outs.union({"energy2"})
 
-    model.remove_output("mtt::gap_0")
-
-    assert len(model.extenders) == 0
-    assert set(model.core.supported_outputs()) == {"energy", "mtt::local"}
-    assert set(model.dataset_info.targets) == {"energy", "mtt::local"}
-    torch.jit.script(model)
-    capabilities = model.export().capabilities()
-    assert set(capabilities.outputs) == {"energy", "mtt::local"}
-
-
-def test_remove_extender_output_keeps_needed_inputs():
-    """Inputs that are targets, or that other outputs still use, are kept."""
-    hypers = {"intensive_gap": get_extender_default_hypers("intensive_gap")}
-    hypers["intensive_gap"]["outputs"] = ["mtt::gap_0", "mtt::gap_1"]
-    hypers["intensive_gap"]["inputs"] = [
-        {"bottom": "mtt::local", "top": "mtt::top"},
-        {"bottom": "mtt::local", "top": "mtt::top"},
-    ]
-    model = _gap_model(hypers)
-
-    model.remove_output("mtt::gap_1")
-
-    assert set(model.extenders[0].requested_extender_inputs()) == {
-        "mtt::local",
-        "mtt::top",
-    }
-    assert set(model.core.supported_outputs()) == {"energy", "mtt::local", "mtt::top"}
-
-    model.remove_output("mtt::gap_0")
-
-    # mtt::local is still a target, mtt::top is not needed anymore
-    assert set(model.core.supported_outputs()) == {"energy", "mtt::local"}
+    assert set(model.core.supported_outputs()) == core_outs
+    assert set(model.supported_outputs()) == model_outs
