@@ -670,8 +670,8 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
             to_remove -= set(extender.requested_extender_inputs())
 
         # Remove everything that we have deemed outdated.
-        for target_name in to_remove:
-            self.remove_output(target_name)
+        for input_name in to_remove:
+            self.remove_output(input_name)
 
         # If the target is handled by the core, ask the core to remove it.
         if target_name in self.core.supported_outputs():
