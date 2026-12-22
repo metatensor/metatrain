@@ -1,6 +1,6 @@
 """
-MACE (Experimental)
-===================
+MACE
+====
 
 Higher order equivariant message passing graph neural network
 :footcite:p:`batatia2022mace`.
@@ -91,7 +91,7 @@ epochs. To do so, use the following ``options.yaml`` file:
 .. code-block:: yaml
 
     architecture:
-        name: experimental.mace
+        name: mace
         model:
             # Replace mace_model with the path to your file
             mace_model: path/to/foundation/mace/model.model

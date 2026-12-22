@@ -18,7 +18,7 @@ rm -rf docs/src/sg_execution_times.rst
 rm -rf src/metatrain/dist
 rm -rf src/metatrain/build
 
-rm -rf src/metatrain/experimental/mace/tests/mace_small.model
+rm -rf src/metatrain/emace/tests/mace_small.model
 
 rm -rf src/metatrain/*/tests/*.ckpt
 rm -rf src/metatrain/experimental/*/tests/*.ckpt

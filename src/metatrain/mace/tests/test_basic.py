@@ -10,7 +10,7 @@ import pytest
 import torch
 from e3nn import o3
 
-from metatrain.experimental.mace.model import MetaMACE
+from metatrain.mace.model import MetaMACE
 from metatrain.utils.abc import ModelInterface, TrainerInterface
 from metatrain.utils.architectures import get_default_hypers
 from metatrain.utils.testing import (
@@ -27,7 +27,7 @@ from metatrain.utils.testing import (
 
 
 class MACETests(ArchitectureTests):
-    architecture = "experimental.mace"
+    architecture = "mace"
 
     @pytest.fixture
     def mace_model_path(self) -> Path:
@@ -66,7 +66,7 @@ class MACETests(ArchitectureTests):
                 torch.manual_seed(0)
                 species = [1, 6, 7, 8]
                 heads = ["default", "extra"]
-                hypers = copy.deepcopy(get_default_hypers("experimental.mace")["model"])
+                hypers = copy.deepcopy(get_default_hypers("mace")["model"])
                 hypers["hidden_irreps"] = "10x0e + 10x1o + 10x2e"
                 hypers["correlation"] = 2
                 mace_model = mace_modules.ScaleShiftMACE(

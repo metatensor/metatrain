@@ -37,7 +37,7 @@ def test_find_all_architectures():
     assert "experimental.dpa3" in all_arches
     assert "experimental.lorem" in all_arches
     assert "llpr" in all_arches
-    assert "experimental.mace" in all_arches
+    assert "mace" in all_arches
     assert "composition" in all_arches
     assert "scaler" in all_arches
 

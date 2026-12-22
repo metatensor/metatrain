@@ -330,7 +330,7 @@ _mtt_model_versions = {
     "soap_bpnn": (10, 12),
     "composition": (1, 3),
     "scaler": (1, 2),
-    "experimental.mace": (5, 4),
+    "mace": (5, 4),
     "experimental.dpa3": (4, 3),
     "experimental.space": (4, 4),
     "experimental.flashmd": (6, 7),

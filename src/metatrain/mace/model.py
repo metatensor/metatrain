@@ -292,7 +292,7 @@ class MetaMACE(ModelInterface[ModelHypers]):
     ) -> "MetaMACE":
 
         if model_hypers is not None:
-            default_hypers = get_default_hypers("experimental.mace")["model"]
+            default_hypers = get_default_hypers("mace")["model"]
             raise_if_hypers_mismatch(
                 self.hypers, model_hypers, default_hypers=default_hypers
             )
@@ -685,7 +685,7 @@ class MetaMACE(ModelInterface[ModelHypers]):
                     best_model_state_dict.pop(k)
 
         checkpoint = {
-            "architecture_name": "experimental.mace",
+            "architecture_name": "mace",
             "model_ckpt_version": self.__checkpoint_version__,
             "metadata": self.metadata,
             "model_data": {

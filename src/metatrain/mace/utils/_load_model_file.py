@@ -6,8 +6,8 @@ from metatensor.torch import Labels, TensorBlock, TensorMap
 from metatomic.torch import System
 from omegaconf import OmegaConf
 
-from metatrain.experimental.mace.model import MetaMACE
-from metatrain.experimental.mace.trainer import Trainer
+from metatrain.mace.model import MetaMACE
+from metatrain.mace.trainer import Trainer
 from metatrain.utils.architectures import get_default_hypers
 from metatrain.utils.data import Dataset, DatasetInfo
 from metatrain.utils.data.target_info import get_generic_target_info
@@ -84,7 +84,7 @@ def load_mace_model_file(
         },
     )
 
-    default_hypers = copy.deepcopy(get_default_hypers("experimental.mace"))
+    default_hypers = copy.deepcopy(get_default_hypers("mace"))
 
     # Initialize the model
     model_hypers = default_hypers["model"]
