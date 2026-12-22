@@ -371,28 +371,30 @@ class IntensiveGap(ExtenderInterface[Hypers]):
         bottom_name = info["bottom_name"]
         top_name = info["top_name"]
 
-        del self._input_target_infos[bottom_name]
-        del self._input_target_infos[top_name]
         del self.out_targets[target_name]
         del self._block_shapes[target_name]
 
+        # Remove the inputs, unless another output also uses them
+        still_used = set()
+        for out_target in self.out_targets.values():
+            out_info = out_target.layout.info()
+            still_used.update([out_info["bottom_name"], out_info["top_name"]])
+        for in_name in [bottom_name, top_name]:
+            if in_name not in still_used:
+                self._input_target_infos.pop(in_name, None)
+
         # Update the hypers to remove the output
-        out_index = 0
-        if isinstance(self.hypers["outputs"], list):
-            out_index = self.hypers["outputs"].index(target_name)
-            self.hypers["outputs"].pop(out_index)
-        else:
-            if self.hypers["outputs"] == target_name:
-                self.hypers["outputs"] = []
+        outputs = self.hypers["outputs"]
+        if isinstance(outputs, str):
+            outputs = [outputs]
+        out_index = outputs.index(target_name)
+        self.hypers["outputs"] = outputs[:out_index] + outputs[out_index + 1 :]
         # Also remove the corresponding inputs (if they are there)
-        if (
-            isinstance(self.hypers["outputs"], list)
-            and self.hypers["inputs"] is not None
-        ):
-            assert isinstance(self.hypers["inputs"], list)
-            self.hypers["inputs"].pop(out_index)
-        else:
-            self.hypers["inputs"] = None
+        inputs = self.hypers["inputs"]
+        if isinstance(inputs, dict):
+            inputs = [inputs]
+        if inputs is not None:
+            self.hypers["inputs"] = inputs[:out_index] + inputs[out_index + 1 :]
 
 
 def _check_compatible_target_infos(

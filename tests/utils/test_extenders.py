@@ -263,3 +263,48 @@ class TestSetupExtenders:
             "mtt::extender_aux::intensive_gap::top::intermediate_energy",
             "mtt::intermediate_energy",
         }
+
+
+@pytest.mark.parametrize("outputs", ["energy", ["energy"]])
+def test_intensive_gap_remove_output_dict_inputs(dataset_info, outputs):
+    """The hypers are updated when the inputs are given as a single dict."""
+    hypers = get_default_hypers("intensive_gap")
+    hypers["outputs"] = outputs
+    hypers["inputs"] = {"bottom": "mtt::bottom"}
+
+    extender = load_extender("intensive_gap")(hypers, dataset_info)
+    extender.remove_output("energy")
+
+    assert extender.supported_outputs() == {}
+    assert extender.requested_extender_inputs() == {}
+    assert extender.hypers["outputs"] == []
+    assert extender.hypers["inputs"] == []
+
+
+def test_intensive_gap_remove_output_hypers(dataset_info):
+    """After removing an output, the hypers rebuild the same extender."""
+    dataset_info = dataset_info.copy()
+    dataset_info.targets["mtt::energy_2"] = get_energy_target_info(
+        "mtt::energy_2", {"unit": "eV"}
+    )
+
+    hypers = get_default_hypers("intensive_gap")
+    hypers["outputs"] = ["energy", "mtt::energy_2"]
+    hypers["inputs"] = [{"bottom": "mtt::bottom"}, {"bottom": "mtt::bottom"}]
+
+    extender_class = load_extender("intensive_gap")
+    extender = extender_class(hypers, dataset_info)
+    extender.remove_output("energy")
+
+    assert set(extender.supported_outputs()) == {"mtt::energy_2"}
+    # The shared input is still needed by the remaining output
+    assert set(extender.requested_extender_inputs()) == {
+        "mtt::bottom",
+        "mtt::extender_aux::intensive_gap::top::energy_2",
+    }
+
+    rebuilt = extender_class(extender.hypers, dataset_info)
+    assert set(rebuilt.supported_outputs()) == set(extender.supported_outputs())
+    assert set(rebuilt.requested_extender_inputs()) == set(
+        extender.requested_extender_inputs()
+    )

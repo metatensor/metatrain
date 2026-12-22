@@ -648,17 +648,30 @@ class MetatrainModel(torch.nn.Module, Generic[CoreModelClass, ScalerClass]):
         for extender in self.extenders:
             extender_outs = extender.supported_outputs()
             if target_name in extender_outs:
-                extender_inputs = extender.requested_extender_inputs()
+                # Copy the names: extenders may return their internal dictionary,
+                # which remove_output modifies.
+                extender_inputs = set(extender.requested_extender_inputs())
                 extender.remove_output(target_name)
                 new_extender_inputs = extender.requested_extender_inputs()
                 removed_extender_inputs.update(
-                    set(extender_inputs) - set(new_extender_inputs)
+                    extender_inputs - set(new_extender_inputs)
                 )
+
+        # Drop the extenders that have no outputs left.
+        self.extenders = torch.nn.ModuleList(
+            [e for e in self.extenders if len(e.supported_outputs()) > 0]
+        )
+
+        # Inputs that are targets or are still requested by an extender are
+        # still needed.
+        needed_inputs = set(self.dataset_info.targets)
+        for extender in self.extenders:
+            needed_inputs.update(extender.requested_extender_inputs())
 
         # If some requested input is no longer required, remove it
         # (it might be another extender who was handling the target,
         # or it might be the core)
-        for removed_input in removed_extender_inputs:
+        for removed_input in removed_extender_inputs - needed_inputs:
             self.remove_output(removed_input)
 
         # If the target is handled by the core, ask the core to remove it.
