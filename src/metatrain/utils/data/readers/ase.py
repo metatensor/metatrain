@@ -142,7 +142,7 @@ def read(
     :return: A single :py:class:`ase.Atoms` object or a list of them, matching
         :func:`ase.io.read` for the requested index.
     """
-    original_names = {}
+    original_names: dict[str, str] = {}
     hint = ""
     try:
         try:
