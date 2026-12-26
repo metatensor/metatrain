@@ -30,7 +30,12 @@ _TEMP_PREFIX = "__mtt_extxyz_"
 
 
 def _xyz_lines(source: IO[str]) -> Iterator[Tuple[str, bool]]:
-    """Yield XYZ lines, marking only the second line of each frame as its header."""
+    """Yield XYZ lines, marking only the second line of each frame as its header.
+
+    :param source: Open XYZ text stream.
+    :yield: The original line and a flag indicating whether it is a frame header.
+    :ytype: Tuple[str, bool]
+    """
     for line in source:
         yield line, False
         if line.strip().isdigit():
@@ -75,7 +80,13 @@ def _first_frame_has_namespaced_properties(path: Path) -> bool:
 
 @contextmanager
 def _encoded_xyz(path: Path) -> Iterator[Tuple[Union[IO[str], None], dict[str, str]]]:
-    """Open a temporary ASE-compatible copy only when a column needs encoding."""
+    """Open a temporary ASE-compatible copy only when a column needs encoding.
+
+    :param path: Path to the original XYZ file, which may be compressed.
+    :yield: A temporary text stream and a mapping from encoded to original names,
+        or ``(None, {})`` if no column needs encoding.
+    :ytype: Tuple[Union[IO[str], None], dict[str, str]]
+    """
     encoded_by_name: dict[str, str] = {}
     reserved_names = set()
     with _open_xyz_text(path) as source:
