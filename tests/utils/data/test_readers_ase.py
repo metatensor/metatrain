@@ -3,6 +3,10 @@
 The top-level readers are also tested through `test_readers.py`.
 """
 
+import bz2
+import gzip
+import lzma
+
 import ase
 import ase.io
 import ase.io.extxyz
@@ -14,12 +18,88 @@ from metatensor.torch import Labels
 from test_targets_ase import ase_systems
 
 from metatrain.utils.data.readers.ase import (
+    _encoded_xyz,
     _read_energy_ase,
     _read_forces_ase,
     _read_stress_ase,
     _read_virial_ase,
     read,
 )
+
+
+@pytest.mark.parametrize(
+    ("suffix", "compress"),
+    [
+        ("", bytes),
+        (".gz", gzip.compress),
+        (".bz2", bz2.compress),
+        (".xz", lzma.compress),
+    ],
+    ids=["plain", "gzip", "bzip2", "xz"],
+)
+def test_read_namespaced_xyz_properties(tmp_path, suffix, compress):
+    filename = tmp_path / f"output.xyz{suffix}"
+    original = "mtt::aux::cutoff_stats"
+    other = "mtt::aux::energy_last_layer_features"
+    text = (
+        '1\nnote="text Properties=leave::alone:R:1" '
+        f"Properties=species:S:1:pos:R:3:{original}:R:2:custom::value:I:1 "
+        f'{other}="1 2"\nH 0 0 0 4.5 8 7\n'
+        '1\nProperties="species:S:1:pos:R:3:__mtt_extxyz_0:I:1"\nH 0 0 0 3\n'
+    )
+    original_bytes = compress(text.encode("utf-8"))
+    filename.write_bytes(original_bytes)
+
+    first, second = read(filename, index=":")
+    assert original not in second.arrays
+    np.testing.assert_array_equal(second.arrays["__mtt_extxyz_0"], [3])
+    np.testing.assert_allclose(first.arrays[original], [[4.5, 8]])
+    np.testing.assert_array_equal(first.arrays["custom::value"], [7])
+    np.testing.assert_array_equal(first.info[other], [1, 2])
+    assert first.info["note"] == "text Properties=leave::alone:R:1"
+    assert not any(name.startswith("__mtt_extxyz_") for name in first.arrays)
+    np.testing.assert_allclose(read(filename, 0, None).arrays[original], [[4.5, 8]])
+    assert filename.read_bytes() == original_bytes
+
+
+def test_valid_xyz_skips_preprocessing(tmp_path, monkeypatch):
+    filename = tmp_path / "plain.xyz"
+    filename.write_text("1\nProperties=species:S:1:pos:R:3\nH 0 0 0\n")
+
+    def unexpected_probe(path):
+        pytest.fail(f"Successful ASE read must not inspect {path}")
+
+    monkeypatch.setattr(
+        "metatrain.utils.data.readers.ase._first_frame_has_namespaced_properties",
+        unexpected_probe,
+    )
+    assert read(filename).get_chemical_symbols() == ["H"]
+
+
+def test_namespaced_column_in_later_frame_gives_hint(tmp_path):
+    filename = tmp_path / "mixed.xyz"
+    filename.write_text(
+        "1\nProperties=species:S:1:pos:R:3\nH 0 0 0\n"
+        "1\nProperties=species:S:1:pos:R:3:custom::value:R:1\nH 0 0 0 1.5\n"
+    )
+    with pytest.raises(ValueError) as ase_error:
+        ase.io.read(filename, index=":")
+    with pytest.raises(ValueError, match="check later Properties headers") as error:
+        read(filename, index=":")
+    assert str(ase_error.value) in str(error.value)
+    assert isinstance(error.value.__cause__, ValueError)
+
+
+def test_only_per_atom_namespaced_properties_trigger_preprocessing(tmp_path):
+    filename = tmp_path / "output.xyz"
+    filename.write_text(
+        '1\nnote="text Properties=leave::alone:R:1" '
+        "Properties=species:S:1:pos:R:3:label:S:1\n"
+        "H 0 0 0 Properties=also::leave:R:1\n"
+    )
+    with _encoded_xyz(filename) as (encoded, original_names):
+        assert encoded is None
+        assert original_names == {}
 
 
 @pytest.mark.parametrize("ase_version", ["3.22", "3.23-3.24", "3.25+"])
