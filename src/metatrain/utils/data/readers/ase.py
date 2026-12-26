@@ -124,7 +124,9 @@ def _encoded_xyz(path: Path) -> Iterator[Tuple[Union[IO[str], None], dict[str, s
                         line = line[:start] + ":".join(fields) + line[end:]
                 encoded.write(line)
             encoded.seek(0)
-            yield encoded, {value: key for key, value in encoded_by_name.items()}
+            # On Windows, TemporaryFile can return a wrapper without __next__.
+            stream = getattr(encoded, "file", encoded)
+            yield stream, {value: key for key, value in encoded_by_name.items()}
 
 
 def read(
