@@ -30,6 +30,8 @@ Fixed
 Added
 #####
 
+- DPA3 can now load frozen DeePMD-kit models (``.pth``) via ``dpa3_model``.
+
 Changed
 #######
 

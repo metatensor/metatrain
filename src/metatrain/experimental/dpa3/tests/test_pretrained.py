@@ -6,6 +6,7 @@ import json
 
 import pytest
 import torch
+from deepmd.pt.entrypoints.main import freeze
 from metatomic.torch import ModelOutput
 
 from metatrain.experimental.dpa3 import DPA3
@@ -119,6 +120,41 @@ def test_single_task_loading(tmp_path):
     torch.testing.assert_close(
         pretrained.model.state_dict(), base.model.state_dict(), rtol=0, atol=0
     )
+
+
+def test_frozen_model_matches_checkpoint(tmp_path):
+    """A frozen TorchScript model loads without a branch and exposes LLPR features."""
+    checkpoint_path = tmp_path / "model.pt"
+    frozen_path = tmp_path / "model.pth"
+    _small_pretrained_checkpoint(checkpoint_path, branches=["Alpha", "Beta"])
+    freeze(str(checkpoint_path), output=str(frozen_path), head="Alpha")
+
+    checkpoint = DPA3(
+        _hypers_for(checkpoint_path, "Alpha"), _make_dataset_info()
+    ).eval()
+    frozen = DPA3(_hypers_for(frozen_path), _make_dataset_info()).eval()
+    assert checkpoint.dtype == frozen.dtype
+    torch.testing.assert_close(
+        frozen.model.state_dict(), checkpoint.model.state_dict(), rtol=0, atol=0
+    )
+
+    system = read_systems(DATASET_PATH)[0].to(checkpoint.dtype)
+    system.positions.requires_grad_(True)
+    get_system_with_neighbor_lists(system, checkpoint.requested_neighbor_lists())
+    energy = "mtt::U0"
+    features = "mtt::aux::U0_last_layer_features"
+    request = {
+        energy: ModelOutput(sample_kind="system"),
+        features: ModelOutput(sample_kind="system"),
+    }
+
+    def evaluate(model):
+        output = model([system], request)
+        energies = output[energy].block().values
+        forces = -torch.autograd.grad(energies.sum(), system.positions)[0]
+        return energies, forces, output[features].block().values
+
+    torch.testing.assert_close(evaluate(frozen), evaluate(checkpoint))
 
 
 def test_multi_task_requires_a_branch(tmp_path):
