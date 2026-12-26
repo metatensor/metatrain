@@ -3,6 +3,10 @@
 The top-level readers are also tested through `test_readers.py`.
 """
 
+import bz2
+import gzip
+import lzma
+
 import ase
 import ase.io
 import ase.io.extxyz
@@ -20,6 +24,32 @@ from metatrain.utils.data.readers.ase import (
     _read_virial_ase,
     read,
 )
+
+
+@pytest.mark.parametrize(
+    ("suffix", "compress"),
+    [
+        ("", bytes),
+        (".gz", gzip.compress),
+        (".bz2", bz2.compress),
+        (".xz", lzma.compress),
+    ],
+    ids=["plain", "gzip", "bzip2", "xz"],
+)
+def test_read_namespaced_xyz_properties(tmp_path, suffix, compress):
+    filename = tmp_path / f"output.xyz{suffix}"
+    name = "mtt::aux::cutoff_stats"
+    text = (
+        f"2\nProperties=species:S:1:pos:R:3:{name}:R:2\n"
+        "H 0 0 0 1.25 2.5\n"
+        "H 0 0 1 3.75 5.0\n"
+    )
+    original_bytes = compress(text.encode("utf-8"))
+    filename.write_bytes(original_bytes)
+
+    atoms = read(filename)
+    np.testing.assert_array_equal(atoms.arrays[name], [[1.25, 2.5], [3.75, 5.0]])
+    assert filename.read_bytes() == original_bytes
 
 
 @pytest.mark.parametrize("ase_version", ["3.22", "3.23-3.24", "3.25+"])

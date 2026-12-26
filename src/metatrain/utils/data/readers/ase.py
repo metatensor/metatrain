@@ -1,17 +1,132 @@
 import logging
+import re
 import warnings
-from pathlib import PurePath
-from typing import IO, Any, List, Tuple, Union
+from contextlib import contextmanager
+from io import TextIOWrapper
+from itertools import islice
+from pathlib import Path, PurePath
+from tempfile import TemporaryFile
+from typing import IO, Any, Iterator, List, Tuple, Union
 
 import ase.io
 import ase.io.extxyz
 import torch
+from ase.io.formats import get_compression, open_with_compression
 from ase.stress import voigt_6_to_full_3x3_stress
 from metatensor.torch import Labels, TensorBlock, TensorMap
 from metatomic.torch import System, systems_to_torch
 from omegaconf import DictConfig
 
 from ..target_info import TargetInfo, get_energy_target_info, get_generic_target_info
+
+
+_PROPERTIES = re.compile(
+    r"""(?<!\S)Properties\s*=\s*(?:"(?P<double>[^"]+)"|'(?P<single>[^']+)'"""
+    r"""|\{(?P<braces>[^}]+)\}|\[(?P<brackets>[^\]]+)\]|(?P<bare>[^\s"'{}\[\]]+))"""
+    r"""|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\{[^}]*\}|\[[^\]]*\]"""
+)
+_PROPERTY_SEPARATOR = re.compile(r"(?<!:):(?!:)")
+_TEMP_PREFIX = "__mtt_extxyz_"
+
+
+def _xyz_lines(source: IO[str]) -> Iterator[Tuple[str, bool]]:
+    """Yield XYZ lines, marking only the second line of each frame as its header.
+
+    :param source: Open XYZ text stream.
+    :yield: The original line and a flag indicating whether it is a frame header.
+    :ytype: Tuple[str, bool]
+    """
+    for line in source:
+        yield line, False
+        if line.strip().isdigit():
+            header = next(source, None)
+            if header is None:
+                return
+            yield header, True
+            for atom_line in islice(source, int(line)):
+                yield atom_line, False
+
+
+def _split_xyz_properties(
+    header: str,
+) -> Tuple[Union[Tuple[int, int], None], List[str]]:
+    # Ignore lookalike text inside quoted metadata and preserve the schema span.
+    for match in _PROPERTIES.finditer(header):
+        if match.lastgroup is not None:
+            fields = _PROPERTY_SEPARATOR.split(match.group(match.lastgroup))
+            if len(fields) % 3 == 0:
+                return match.span(match.lastgroup), fields
+            break
+    return None, []
+
+
+def _open_xyz_text(path: Path) -> TextIOWrapper:
+    return TextIOWrapper(
+        open_with_compression(str(path), "rb"), encoding="utf-8", newline=""
+    )
+
+
+def _first_frame_has_namespaced_properties(path: Path) -> bool:
+    with _open_xyz_text(path) as source:
+        count = next((line.strip() for line in source if line.strip()), "")
+        if not count.isdigit():
+            return False
+        header = next(source, "")
+    if "Properties" not in header or "::" not in header:
+        return False
+    _, fields = _split_xyz_properties(header)
+    return any("::" in name for name in fields[::3])
+
+
+@contextmanager
+def _encoded_xyz(path: Path) -> Iterator[Tuple[Union[IO[str], None], dict[str, str]]]:
+    """Open a temporary ASE-compatible copy only when a column needs encoding.
+
+    :param path: Path to the original XYZ file, which may be compressed.
+    :yield: A temporary text stream and a mapping from encoded to original names,
+        or ``(None, {})`` if no column needs encoding.
+    :ytype: Tuple[Union[IO[str], None], dict[str, str]]
+    """
+    encoded_by_name: dict[str, str] = {}
+    reserved_names = set()
+    with _open_xyz_text(path) as source:
+        for line, is_header in _xyz_lines(source):
+            if not is_header or "Properties" not in line:
+                continue
+            if "::" not in line and _TEMP_PREFIX not in line:
+                continue
+            _, fields = _split_xyz_properties(line)
+            for name in fields[::3]:
+                if "::" in name:
+                    encoded_by_name[name] = ""
+                elif name.startswith(_TEMP_PREFIX):
+                    reserved_names.add(name)
+
+        if not encoded_by_name:
+            yield None, {}
+            return
+
+        index = 0
+        for name in encoded_by_name:
+            while f"{_TEMP_PREFIX}{index}" in reserved_names:
+                index += 1
+            encoded_by_name[name] = f"{_TEMP_PREFIX}{index}"
+            index += 1
+
+        source.seek(0)
+        with TemporaryFile(mode="w+t", encoding="utf-8", newline="") as encoded:
+            for line, is_header in _xyz_lines(source):
+                if is_header and "Properties" in line and "::" in line:
+                    span, fields = _split_xyz_properties(line)
+                    if span is not None:
+                        fields[::3] = [encoded_by_name.get(n, n) for n in fields[::3]]
+                        start, end = span
+                        line = line[:start] + ":".join(fields) + line[end:]
+                encoded.write(line)
+            encoded.seek(0)
+            # On Windows, TemporaryFile can return a wrapper without __next__.
+            stream = getattr(encoded, "file", encoded)
+            yield stream, {value: key for key, value in encoded_by_name.items()}
 
 
 def read(
@@ -24,6 +139,10 @@ def read(
     Additionally, it makes existing calculator results available in ``atoms.info``
     or ``atoms.arrays``, according to ASE's per-configuration/per-atom classification.
     The ``"stress"`` result is converted from Voigt notation to a 3 x 3 matrix.
+    If ASE raises a parsing error on an XYZ path, the reader retries with encoded
+    names only if the first frame's per-atom ``Properties`` schema contains a name
+    with ``::``. Gzip, bzip2, and xz compression are supported. The source file
+    is not modified.
 
     .. warning ::
 
@@ -36,14 +155,49 @@ def read(
     :return: A single :py:class:`ase.Atoms` object or a list of them, matching
         :func:`ase.io.read` for the requested index.
     """
+    original_names: dict[str, str] = {}
+    hint = ""
     try:
-        frames = ase.io.read(filename, *args, **kwargs)
+        try:
+            frames = ase.io.read(filename, *args, **kwargs)
+        except ValueError:
+            file_format = args[1] if len(args) > 1 else kwargs.get("format")
+            if not isinstance(filename, (str, PurePath)) or file_format not in (
+                None,
+                "extxyz",
+            ):
+                raise
+            path = Path(filename)
+            uncompressed_name, _ = get_compression(str(path))
+            suffix = Path(uncompressed_name).suffix.lower()
+            if suffix not in (".xyz", ".extxyz") or not path.is_file():
+                raise
+            if not _first_frame_has_namespaced_properties(path):
+                hint = (
+                    " No namespaced per-atom property was found in the first frame; "
+                    "check later Properties headers for names containing '::'."
+                )
+                raise
+            with _encoded_xyz(path) as (encoded, original_names):
+                if encoded is None:
+                    raise
+                elif len(args) > 1:
+                    frames = ase.io.read(
+                        encoded, args[0], "extxyz", *args[2:], **kwargs
+                    )
+                else:
+                    frames = ase.io.read(
+                        encoded, *args, **{**kwargs, "format": "extxyz"}
+                    )
     except Exception as e:
-        raise ValueError(f"Failed to read '{filename}' with ASE: {e}") from e
+        raise ValueError(f"Failed to read '{filename}' with ASE: {e}{hint}") from e
 
     # allow access of "special" keys from calculator and `info`/`arrays` dictionary
     frames_to_restore = [frames] if isinstance(frames, ase.Atoms) else frames
     for atoms in frames_to_restore:
+        for encoded_name, original_name in original_names.items():
+            if encoded_name in atoms.arrays:
+                atoms.arrays[original_name] = atoms.arrays.pop(encoded_name)
         if atoms.calc is not None:
             for key, value in atoms.calc.results.items():
                 if key in ase.io.extxyz.per_atom_properties:
