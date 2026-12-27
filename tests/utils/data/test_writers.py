@@ -244,13 +244,13 @@ def test_write_xyz_namespaced_properties(tmp_path, collision):
             )
         ],
     )
-    unrelated_name = "custom__value"
+    other_name = "custom::value"
     for i in range(2):
         writer.write(
             [system],
             {
                 name: atom_prediction(values + i),
-                unrelated_name: atom_prediction(values),
+                other_name: atom_prediction(values),
                 info_name: info,
             },
         )
@@ -260,6 +260,7 @@ def test_write_xyz_namespaced_properties(tmp_path, collision):
     assert len(frames) == 2
     for i, atoms in enumerate(frames):
         np.testing.assert_array_equal(atoms.arrays[xyz_name], values.numpy() + i)
+        np.testing.assert_array_equal(atoms.arrays["custom__value"], values.numpy())
         np.testing.assert_array_equal(atoms.info[info_name], [6.0, 7.0])
         assert name not in atoms.arrays
 
@@ -268,7 +269,8 @@ def test_write_xyz_namespaced_properties(tmp_path, collision):
     assert len(restored) == 2
     for i, atoms in enumerate(restored):
         np.testing.assert_array_equal(atoms.arrays[name], values.numpy() + i)
-        np.testing.assert_array_equal(atoms.arrays[unrelated_name], values.numpy())
+        np.testing.assert_array_equal(atoms.arrays[other_name], values.numpy())
+        assert "custom__value" not in atoms.arrays
         assert xyz_name not in atoms.arrays
     assert filename.read_bytes() == original_bytes
 

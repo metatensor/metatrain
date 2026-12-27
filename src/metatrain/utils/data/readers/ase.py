@@ -44,9 +44,11 @@ def read(
     # allow access of "special" keys from calculator and `info`/`arrays` dictionary
     frames_to_restore = [frames] if isinstance(frames, ase.Atoms) else frames
     for atoms in frames_to_restore:
-        xyz_name = "mtt__aux__cutoff_stats"
-        if xyz_name in atoms.arrays:
-            atoms.arrays["mtt::aux::cutoff_stats"] = atoms.arrays.pop(xyz_name)
+        # Reverse the writer's encoding of per-atom property names.
+        for xyz_name in list(atoms.arrays):
+            original_name = xyz_name.replace("__", "::")
+            if original_name != xyz_name:
+                atoms.arrays[original_name] = atoms.arrays.pop(xyz_name)
 
         if atoms.calc is not None:
             for key, value in atoms.calc.results.items():
