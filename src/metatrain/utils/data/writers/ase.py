@@ -123,9 +123,15 @@ class ASEWriter(Writer):
                 atoms.pbc = True
                 atoms.cell = system.cell.detach().cpu().numpy()
 
-            # assign arrays
-            for array_name, array in arrays.items():
-                atoms.arrays[array_name] = array
+            # Colons delimit the per-atom Properties schema in extxyz.
+            xyz_arrays = {
+                name.replace("::", "__"): array for name, array in arrays.items()
+            }
+            if len(xyz_arrays) != len(arrays):
+                raise ValueError(
+                    "Per-atom property names collide after replacing '::' with '__'."
+                )
+            atoms.arrays.update(xyz_arrays)
 
             frames.append(atoms)
 
