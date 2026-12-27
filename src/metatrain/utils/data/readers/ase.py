@@ -44,6 +44,10 @@ def read(
     # allow access of "special" keys from calculator and `info`/`arrays` dictionary
     frames_to_restore = [frames] if isinstance(frames, ase.Atoms) else frames
     for atoms in frames_to_restore:
+        xyz_name = "mtt__aux__cutoff_stats"
+        if xyz_name in atoms.arrays:
+            atoms.arrays["mtt::aux::cutoff_stats"] = atoms.arrays.pop(xyz_name)
+
         if atoms.calc is not None:
             for key, value in atoms.calc.results.items():
                 if key in ase.io.extxyz.per_atom_properties:

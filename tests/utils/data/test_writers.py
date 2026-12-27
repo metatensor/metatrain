@@ -244,8 +244,16 @@ def test_write_xyz_namespaced_properties(tmp_path, collision):
             )
         ],
     )
+    unrelated_name = "custom__value"
     for i in range(2):
-        writer.write([system], {name: atom_prediction(values + i), info_name: info})
+        writer.write(
+            [system],
+            {
+                name: atom_prediction(values + i),
+                unrelated_name: atom_prediction(values),
+                info_name: info,
+            },
+        )
     writer.finish()
 
     frames = ase.io.read(filename, index=":")
@@ -254,6 +262,15 @@ def test_write_xyz_namespaced_properties(tmp_path, collision):
         np.testing.assert_array_equal(atoms.arrays[xyz_name], values.numpy() + i)
         np.testing.assert_array_equal(atoms.info[info_name], [6.0, 7.0])
         assert name not in atoms.arrays
+
+    original_bytes = filename.read_bytes()
+    restored = read(filename, index=":")
+    assert len(restored) == 2
+    for i, atoms in enumerate(restored):
+        np.testing.assert_array_equal(atoms.arrays[name], values.numpy() + i)
+        np.testing.assert_array_equal(atoms.arrays[unrelated_name], values.numpy())
+        assert xyz_name not in atoms.arrays
+    assert filename.read_bytes() == original_bytes
 
 
 def test_write_xyz_cell(monkeypatch, tmp_path):
