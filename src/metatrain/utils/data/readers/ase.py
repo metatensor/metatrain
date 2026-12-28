@@ -44,6 +44,13 @@ def read(
     # allow access of "special" keys from calculator and `info`/`arrays` dictionary
     frames_to_restore = [frames] if isinstance(frames, ase.Atoms) else frames
     for atoms in frames_to_restore:
+        # The ASE writer replaces "::" with "__" in the per-atom target names.
+        # Undo the replacement here.
+        for xyz_name in list(atoms.arrays):
+            original_name = xyz_name.replace("__", "::")
+            if original_name != xyz_name:
+                atoms.arrays[original_name] = atoms.arrays.pop(xyz_name)
+
         if atoms.calc is not None:
             for key, value in atoms.calc.results.items():
                 if key in ase.io.extxyz.per_atom_properties:

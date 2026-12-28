@@ -27,6 +27,9 @@ Unreleased
 Fixed
 #####
 
+- Per-atom targets with "::" in the name are written with "__" in XYZ files to
+  avoid reading problems (#1382).
+
 Added
 #####
 

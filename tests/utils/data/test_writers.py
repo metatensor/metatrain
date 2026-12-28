@@ -3,6 +3,7 @@ import zipfile
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+import ase.io
 import metatensor.torch as mts
 import metatomic.torch as mta
 import numpy as np
@@ -199,6 +200,79 @@ def test_write_components_and_properties_xyz_per_atom(monkeypatch, tmp_path):
     assert len(frames) == len(systems)
     for atoms in frames:
         assert atoms.arrays["dos"].shape == (2, 300)
+
+
+@pytest.mark.parametrize("collision", [False, True], ids=["roundtrip", "collision"])
+def test_write_xyz_namespaced_properties(tmp_path, collision):
+    system = _make_system(2)
+    filename = tmp_path / "output.xyz"
+    writer = ASEWriter(filename)
+    values = torch.tensor([[1.25, 2.5], [3.75, 5.0]], dtype=torch.float64)
+    name = "mtt::aux::cutoff_stats"
+    xyz_name = "mtt__aux__cutoff_stats"
+
+    def atom_prediction(data):
+        return TensorMap(
+            Labels.single(),
+            [
+                TensorBlock(
+                    values=data,
+                    samples=Labels(["system", "atom"], torch.tensor([[0, 0], [0, 1]])),
+                    components=[],
+                    properties=Labels.range("property", 2),
+                )
+            ],
+        )
+
+    if collision:
+        with pytest.raises(ValueError, match="their names clash"):
+            writer.write(
+                [system],
+                {name: atom_prediction(values), xyz_name: atom_prediction(values)},
+            )
+        return
+
+    info_name = "mtt::aux::energy_last_layer_features"
+    info = TensorMap(
+        Labels.single(),
+        [
+            TensorBlock(
+                values=torch.tensor([[6.0, 7.0]], dtype=torch.float64),
+                samples=Labels(["system"], torch.tensor([[0]])),
+                components=[],
+                properties=Labels.range("property", 2),
+            )
+        ],
+    )
+    other_name = "custom::value"
+    for i in range(2):
+        writer.write(
+            [system],
+            {
+                name: atom_prediction(values + i),
+                other_name: atom_prediction(values),
+                info_name: info,
+            },
+        )
+    writer.finish()
+
+    frames = ase.io.read(filename, index=":")
+    assert len(frames) == 2
+    for i, atoms in enumerate(frames):
+        np.testing.assert_array_equal(atoms.arrays[xyz_name], values.numpy() + i)
+        np.testing.assert_array_equal(atoms.arrays["custom__value"], values.numpy())
+        np.testing.assert_array_equal(atoms.info[info_name], [6.0, 7.0])
+        assert name not in atoms.arrays
+
+    original_bytes = filename.read_bytes()
+    restored = read(filename, index=":")
+    assert len(restored) == 2
+    for i, atoms in enumerate(restored):
+        np.testing.assert_array_equal(atoms.arrays[name], values.numpy() + i)
+        np.testing.assert_array_equal(atoms.arrays[other_name], values.numpy())
+        assert "custom__value" not in atoms.arrays
+        assert xyz_name not in atoms.arrays
+    assert filename.read_bytes() == original_bytes
 
 
 def test_write_xyz_cell(monkeypatch, tmp_path):

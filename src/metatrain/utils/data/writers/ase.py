@@ -124,8 +124,19 @@ class ASEWriter(Writer):
                 atoms.cell = system.cell.detach().cpu().numpy()
 
             # assign arrays
-            for array_name, array in arrays.items():
-                atoms.arrays[array_name] = array
+            # Metatrain uses "::" in target names often, but ":" is a special
+            # character in the extxyz format. Replace "::" with "__". When reading
+            # with the metatrain reader, we undo this change.
+            xyz_arrays = {}
+            for name, array in arrays.items():
+                if (name := name.replace("::", "__")) in xyz_arrays:
+                    raise ValueError(
+                        f"Both {name} and {name.replace('__', '::')} targets"
+                        f" are per-atom properties, and their names clash when"
+                        f" written to an xyz file."
+                    )
+                xyz_arrays[name] = array
+            atoms.arrays.update(xyz_arrays)
 
             frames.append(atoms)
 
