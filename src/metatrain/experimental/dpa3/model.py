@@ -136,60 +136,62 @@ class DPA3(ModelInterface[ModelHypers]):
         if self.loaded_dpa3:
             dpa3_model = self.hypers["dpa3_model"]
             if isinstance(dpa3_model, (str, Path)):
-                loaded = torch.load(
-                    str(dpa3_model),
-                    weights_only=False,
-                    map_location=torch.device("cpu"),
-                )
-                state_dict = loaded.get("model") if isinstance(loaded, dict) else None
-                if not isinstance(state_dict, dict) or "_extra_state" not in state_dict:
-                    raise ValueError(
-                        f"'{dpa3_model}' is not a deepmd-kit training checkpoint. "
-                        f"Use the checkpoint distributed by deepmd-kit (for "
-                        f"example 'DPA-3.3-1M.pt') directly without freezing it via "
-                        f"'dp --pt freeze'."
+                branch = None
+                if Path(dpa3_model).suffix.lower() == ".pth":
+                    frozen = torch.jit.load(
+                        str(dpa3_model), map_location=torch.device("cpu")
                     )
-
-                params = state_dict["_extra_state"]["model_params"]
-                if "model_dict" not in params:
-                    # Very rare case: a single-task dpa3 model
-                    cfg, prefix = params, "model.Default."
-                    branch = None
+                    cfg = json.loads(frozen.get_model_def_script())
+                    model_state_dict = frozen.state_dict()
                 else:
-                    # A pretrained dpa3 model is usually a multi-task checkpoint
-                    # with branches
-                    branch = hypers["dpa3_model_branch"]
-                    available = sorted(params["model_dict"])
-                    if branch is None:
+                    loaded = torch.load(
+                        str(dpa3_model),
+                        weights_only=False,
+                        map_location=torch.device("cpu"),
+                    )
+                    state_dict = (
+                        loaded.get("model") if isinstance(loaded, dict) else None
+                    )
+                    if (
+                        not isinstance(state_dict, dict)
+                        or "_extra_state" not in state_dict
+                    ):
                         raise ValueError(
-                            f"The pretrained DPA3 model has multiple branches. "
-                            f"Please specify the branch to load via the "
-                            f"'dpa3_model_branch' hyperparameter. Available "
-                            f"branches: {', '.join(available)}"
+                            f"'{dpa3_model}' is not a deepmd-kit training checkpoint: "
+                            "expected a model state dict with '_extra_state'."
                         )
-                    elif branch not in params["model_dict"]:
-                        raise ValueError(
-                            f"The specified branch '{branch}' is not available in "
-                            f"the pretrained DPA3 model. "
-                            f"Available branches: {', '.join(available)}"
-                        )
-                    cfg = params["model_dict"][branch]
-                    prefix = f"model.{branch}."
+
+                    params = state_dict["_extra_state"]["model_params"]
+                    if "model_dict" not in params:
+                        cfg, prefix = params, "model.Default."
+                    else:
+                        branch = hypers["dpa3_model_branch"]
+                        available = sorted(params["model_dict"])
+                        if branch is None:
+                            raise ValueError(
+                                f"The pretrained DPA3 model has multiple branches. "
+                                f"Please specify the branch to load via the "
+                                f"'dpa3_model_branch' hyperparameter. Available "
+                                f"branches: {', '.join(available)}"
+                            )
+                        elif branch not in params["model_dict"]:
+                            raise ValueError(
+                                f"The specified branch '{branch}' is not available in "
+                                f"the pretrained DPA3 model. "
+                                f"Available branches: {', '.join(available)}"
+                            )
+                        cfg = params["model_dict"][branch]
+                        prefix = f"model.{branch}."
+                    model_state_dict = {
+                        k[len(prefix) :]: v
+                        for k, v in state_dict.items()
+                        if k.startswith(prefix)
+                    }
+
                 with _build_on_cpu():
                     self.model = get_standard_model(cfg)
-                # Update the atomic types extracted from the dataset with the types
-                # from the pretrained model
-                dataset_info.atomic_types = [
-                    ase.data.atomic_numbers[element] for element in cfg["type_map"]
-                ]
-                self.atomic_types = dataset_info.atomic_types
-                branch_state_dict = {
-                    k[len(prefix) :]: v
-                    for k, v in state_dict.items()
-                    if k.startswith(prefix)
-                }
                 missing, unexpected = self.model.load_state_dict(
-                    branch_state_dict, strict=False
+                    model_state_dict, strict=False
                 )
                 real = [k for k in missing + unexpected if "_extra_state" not in k]
                 if real:
