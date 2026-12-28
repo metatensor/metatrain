@@ -225,7 +225,7 @@ def test_write_xyz_namespaced_properties(tmp_path, collision):
         )
 
     if collision:
-        with pytest.raises(ValueError, match="Per-atom property names collide"):
+        with pytest.raises(ValueError, match="their names clash"):
             writer.write(
                 [system],
                 {name: atom_prediction(values), xyz_name: atom_prediction(values)},
